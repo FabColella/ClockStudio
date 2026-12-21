@@ -1755,6 +1755,60 @@ export function mountApp(rootEl: HTMLElement): void {
     }, () => isNumMixed('char_spacing_mm'), finishBoolean, captureSnap, 'mm'),
   ];
   numSliders.forEach((s) => numCondBody.appendChild(s.el));
+
+  const plateCutRow = document.createElement('div');
+  plateCutRow.className = 'row';
+  const plateCutLbl = document.createElement('label');
+  const plateCutSel = document.createElement('select');
+  const plateCutOptions: Array<{ value: 'auto' | 'front' | 'back' | 'through' | 'none'; key: string }> = [
+    { value: 'auto', key: 'editor.plate_cut_auto' },
+    { value: 'front', key: 'editor.plate_cut_front' },
+    { value: 'back', key: 'editor.plate_cut_back' },
+    { value: 'through', key: 'editor.plate_cut_through' },
+    { value: 'none', key: 'editor.plate_cut_none' },
+  ];
+  plateCutOptions.forEach((o) => {
+    const opt = document.createElement('option');
+    opt.value = o.value;
+    opt.textContent = tr(o.key);
+    plateCutSel.appendChild(opt);
+  });
+  plateCutSel.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+  plateCutSel.addEventListener('change', () => {
+    store.pushUndo();
+    const val = plateCutSel.value as 'auto' | 'front' | 'back' | 'through' | 'none';
+    store.selectedHours.forEach((h) => {
+      store.config.numbers[h].plate_cut_mode = val;
+      store.config.numbers[h].force_cut_quadrant = val === 'front';
+    });
+    store.emitConfigChanged();
+    store.requestRebuild(true, false);
+  });
+  plateCutLbl.textContent = tr('editor.plate_cut_mode');
+  plateCutRow.addEventListener('mouseenter', () => setStatusTip(tr('tips.editor.plate_cut_mode')));
+  plateCutRow.addEventListener('mouseleave', () => setStatusTip(tr('editor.ready')));
+  plateCutRow.append(plateCutLbl, plateCutSel);
+  numCondBody.appendChild(plateCutRow);
+
+  const forceNumRow = document.createElement('label');
+  forceNumRow.className = 'row-check';
+  const forceNumChk = document.createElement('input');
+  forceNumChk.type = 'checkbox';
+  const forceNumLbl = document.createElement('span');
+  forceNumLbl.textContent = tr('editor.force_cut_num');
+  forceNumChk.addEventListener('change', () => {
+    store.pushUndo();
+    store.selectedHours.forEach((h) => {
+      store.config.numbers[h].force_cut_numbers = forceNumChk.checked;
+    });
+    store.emitConfigChanged();
+    store.requestRebuild(true, false);
+  });
+  forceNumRow.addEventListener('mouseenter', () => setStatusTip(tr('tips.editor.force_cut_num')));
+  forceNumRow.addEventListener('mouseleave', () => setStatusTip(tr('editor.ready')));
+  forceNumRow.append(forceNumChk, forceNumLbl);
+  numCondBody.appendChild(forceNumRow);
+
   numCard.append(numTopRow, numDisabledLbl, numCondBody);
   numScroll.appendChild(numCard);
 
@@ -1919,6 +1973,10 @@ export function mountApp(rootEl: HTMLElement): void {
     numColorPicker.sync();
     syncFontSelect();
     numSliders.forEach((s) => s.sync());
+    const selNum = store.config.numbers[store.selectedHour];
+    plateCutSel.value = selNum.plate_cut_mode ?? (selNum.force_cut_quadrant ? 'front' : 'auto');
+    forceNumChk.indeterminate = isNumMixed('force_cut_numbers');
+    forceNumChk.checked = Boolean(selNum.force_cut_numbers);
     syncNumCond();
 
     tickVisChk.indeterminate = isTickMixed('visible');
@@ -2629,6 +2687,8 @@ export function mountApp(rootEl: HTMLElement): void {
 
     addMenu('menu.file', [
       { label: tr('menu.new_project'), icon: 'file-plus', onClick: () => store.resetDefaults() },
+      { label: tr('menu.open_json'), icon: 'folder-open', onClick: () => fileInput.click() },
+      { label: tr('menu.save_json'), icon: 'device-floppy', onClick: () => btnSaveJson.click() },
       { label: tr('menu.export_stl'), icon: 'box', onClick: () => btnStl.click() },
       { label: tr('menu.export_3mf'), icon: 'file-export', onClick: () => btn3mf.click() },
     ]);
@@ -2703,6 +2763,11 @@ export function mountApp(rootEl: HTMLElement): void {
     plateSliders.forEach((s) => s.retranslate());
     numSliders.forEach((s) => s.retranslate());
     tickSliders.forEach((s) => s.retranslate());
+    plateCutLbl.textContent = tr('editor.plate_cut_mode');
+    Array.from(plateCutSel.options).forEach((o, i) => {
+      if (plateCutOptions[i]) o.textContent = tr(plateCutOptions[i].key);
+    });
+    forceNumLbl.textContent = tr('editor.force_cut_num');
     numDisabledLbl.textContent = tr('editor.disabled');
     tickDisabledLbl.textContent = tr('editor.disabled');
     romanLbl.textContent = tr('editor.roman_numerals');
@@ -2712,6 +2777,8 @@ export function mountApp(rootEl: HTMLElement): void {
     btnRedo.setTooltip(tr('nav.redo_tip'));
     homeTitle.textContent = tr('home.title');
     btnNew.textContent = tr('home.new_project');
+    btnOpenJson.textContent = tr('home.open_json');
+    btnSaveLib.textContent = tr('home.save_to_library');
     btnSaveJson.textContent = tr('home.save_json');
     searchInput.placeholder = tr('home.search_placeholder');
     exportTitle.textContent = tr('export.title');

@@ -12,6 +12,7 @@ dist/
 *.3mf
 *.zip
 clock_studio_config.json
+test9_4*.json
 
 # IDE / OS
 .vscode/

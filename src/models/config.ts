@@ -26,6 +26,8 @@ export const DEFAULT_FILAMENT_COLORS: FilamentColor[] = [
   { name: 'Forest Green', hex: '#2D4F3C' },
 ];
 
+export type PlateCutMode = 'auto' | 'front' | 'back' | 'through' | 'none';
+
 export interface NumberConfig {
   hour: number;
   visible: boolean;
@@ -42,6 +44,7 @@ export interface NumberConfig {
   scale_y: number;
   force_cut_quadrant: boolean;
   force_cut_numbers: boolean;
+  plate_cut_mode: PlateCutMode;
   char_spacing_mm: number;
   italic_deg: number;
   boldness_mm: number;
@@ -219,6 +222,7 @@ export function defaultNumberConfigs(): Record<number, NumberConfig> {
       scale_y: 1.0,
       force_cut_quadrant: false,
       force_cut_numbers: false,
+      plate_cut_mode: 'auto',
       char_spacing_mm: -3.0,
       italic_deg: 0.0,
       boldness_mm: 0.0,
@@ -414,6 +418,9 @@ export function projectConfigFromRaw(raw: Record<string, any>): ProjectConfig {
         const item = ticksRaw[String(h)];
         if (item && typeof item === 'object') {
           Object.assign(cfg.ticks[h], item);
+          if (item.shape === undefined && typeof item.corner_round_mm === 'number' && item.corner_round_mm > 0) {
+            cfg.ticks[h].shape = 'rounded';
+          }
           cfg.ticks[h].hour = h;
         }
       }
@@ -425,6 +432,9 @@ export function projectConfigFromRaw(raw: Record<string, any>): ProjectConfig {
     if (item && typeof item === 'object') {
       Object.assign(cfg.numbers[h], item);
       cfg.numbers[h].hour = h;
+      if (item.plate_cut_mode === undefined && item.force_cut_quadrant === true) {
+        cfg.numbers[h].plate_cut_mode = 'front';
+      }
       if (item.roman_numeral === undefined && raw.roman_numerals === true) {
         cfg.numbers[h].roman_numeral = true;
       }

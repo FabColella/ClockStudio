@@ -679,38 +679,44 @@ function glyphPathToCrossSection(M: any, font: any, text: string, cfg: NumberCon
   const { CrossSection } = M;
   let cs: any = null;
 
-  if (text.length <= 1 || Math.abs(cfg.char_spacing_mm) < 1e-3) {
+  if (text.length <= 1) {
     cs = pathCommandsToCrossSection(M, font.getPath(text, 0, 0, 100).commands);
+    if (!cs) return CrossSection.square([cfg.height_mm * 0.5, cfg.height_mm], true);
+    const b = cs.bounds();
+    const h = Math.max(1e-3, b.max[1] - b.min[1]);
+    const s = cfg.height_mm / h;
+    cs = cs.scale([s * cfg.scale_x, s * cfg.scale_y]);
   } else {
-    const baseCs = pathCommandsToCrossSection(M, font.getPath(text, 0, 0, 100).commands);
-    const baseH = baseCs ? Math.max(1e-3, baseCs.bounds().max[1] - baseCs.bounds().min[1]) : 72;
-    const s = cfg.height_mm / baseH;
-    const spacingInFontUnits = cfg.char_spacing_mm / Math.max(1e-3, s * cfg.scale_x);
-    const fontScale = 100 / (font.unitsPerEm || 1000);
-    let xCursor = 0;
-    let prevGlyph: any = null;
-
+    const glyphs: any[] = [];
+    let maxH = 0;
     for (let i = 0; i < text.length; i++) {
-      const ch = text[i];
-      const glyph = font.charToGlyph(ch);
-      if (prevGlyph) {
-        xCursor += font.getKerningValue(prevGlyph, glyph) * fontScale + spacingInFontUnits;
-      }
-      const chCs = pathCommandsToCrossSection(M, glyph.getPath(xCursor, 0, 100).commands);
+      const glyph = font.charToGlyph(text[i]);
+      const chCs = pathCommandsToCrossSection(M, glyph.getPath(0, 0, 100).commands);
       if (chCs) {
-        cs = cs ? cs.add(chCs) : chCs;
+        const gb = chCs.bounds();
+        const gh = Math.max(1e-3, gb.max[1] - gb.min[1]);
+        if (gh > maxH) maxH = gh;
+        glyphs.push(chCs);
       }
-      xCursor += (glyph.advanceWidth || 0) * fontScale;
-      prevGlyph = glyph;
+    }
+    if (glyphs.length === 0) return CrossSection.square([cfg.height_mm * 0.5, cfg.height_mm], true);
+
+    const s = cfg.height_mm / Math.max(1e-3, maxH);
+    let xCursor = 0;
+    for (const rawCh of glyphs) {
+      const scaled = rawCh.scale([s, s]);
+      const gb = scaled.bounds();
+      const gw = gb.max[0] - gb.min[0];
+      const cy = 0.5 * (gb.min[1] + gb.max[1]);
+      const placed = scaled.translate([xCursor - gb.min[0], -cy]);
+      cs = cs ? cs.add(placed) : placed;
+      xCursor += gw + cfg.char_spacing_mm;
+    }
+    if (Math.abs(cfg.scale_x - 1.0) > 1e-3 || Math.abs(cfg.scale_y - 1.0) > 1e-3) {
+      cs = cs.scale([cfg.scale_x, cfg.scale_y]);
     }
   }
 
-  if (!cs) return CrossSection.square([cfg.height_mm * 0.5, cfg.height_mm], true);
-
-  const b = cs.bounds();
-  const h = Math.max(1e-3, b.max[1] - b.min[1]);
-  const s = cfg.height_mm / h;
-  cs = cs.scale([s * cfg.scale_x, s * cfg.scale_y]);
   const nb = cs.bounds();
   cs = cs.translate([-0.5 * (nb.min[0] + nb.max[0]), -0.5 * (nb.min[1] + nb.max[1])]);
   if (Math.abs(cfg.boldness_mm) > 0.05) cs = cs.offset(cfg.boldness_mm);
@@ -763,10 +769,12 @@ export async function computeAssembly(
 
   // Ticks
   const tickMfs: Record<number, any> = {};
+  const tick2Ds: Record<number, any> = {};
   for (let h = 1; h <= 12; h++) {
     const tc = cfg.ticks[h];
     if (!tc?.visible) continue;
     const t2d = buildTick2D(M, tc);
+    tick2Ds[h] = t2d;
     const tm = Manifold.extrude(t2d, Math.max(0.5, tc.thickness)).translate([
       0,
       0,
@@ -797,6 +805,10 @@ export async function computeAssembly(
     let nm = Manifold.extrude(n2d, Math.max(0.5, nc.thickness)).translate([0, 0, nc.z_offset]);
 
     if (!skipBooleans) {
+      const mode = nc.plate_cut_mode ?? (nc.force_cut_quadrant ? 'front' : 'auto');
+      const numZ0 = nc.z_offset;
+      const numZ1 = nc.z_offset + Math.max(0.5, nc.thickness);
+
       for (let qi = 0; qi < quadMfs.length; qi++) {
         const qb = quadMfs[qi].boundingBox();
         const nb = nm.boundingBox();
@@ -804,15 +816,136 @@ export async function computeAssembly(
           continue;
         }
         const cut2d = n2d.offset(clearance);
-        const cutZ0 = nc.z_offset - clearance;
-        const cutZ1 = qb.max[2] + 2;
-        if (cutZ1 > cutZ0) {
-          const cutVol = Manifold.extrude(cut2d, cutZ1 - cutZ0).translate([0, 0, cutZ0]);
-          quadMfs[qi] = quadMfs[qi].subtract(cutVol);
+        if (mode === 'front') {
+          const cutZ0 = numZ0 - clearance;
+          const cutZ1 = qb.max[2] + 2;
+          if (cutZ1 > cutZ0) {
+            const cutVol = Manifold.extrude(cut2d, cutZ1 - cutZ0).translate([0, 0, cutZ0]);
+            quadMfs[qi] = quadMfs[qi].subtract(cutVol);
+          }
+        } else if (mode === 'back') {
+          const cutZ0 = qb.min[2] - 2;
+          const cutZ1 = numZ1 + clearance;
+          if (cutZ1 > cutZ0) {
+            const cutVol = Manifold.extrude(cut2d, cutZ1 - cutZ0).translate([0, 0, cutZ0]);
+            quadMfs[qi] = quadMfs[qi].subtract(cutVol);
+          }
+        } else if (mode === 'through') {
+          const cutZ0 = qb.min[2] - 2;
+          const cutZ1 = qb.max[2] + 2;
+          if (cutZ1 > cutZ0) {
+            const cutVol = Manifold.extrude(cut2d, cutZ1 - cutZ0).translate([0, 0, cutZ0]);
+            quadMfs[qi] = quadMfs[qi].subtract(cutVol);
+          }
+        } else if (mode === 'none') {
+          if (numZ1 > qb.min[2] && numZ0 < qb.max[2]) {
+            nm = nm.subtract(quadMfs[qi]);
+          }
+        } else {
+          // 'auto': split overlapping Z interval in half so both parts stay as thick as possible
+          const overlapMin = Math.max(numZ0, qb.min[2]);
+          const overlapMax = Math.min(numZ1, qb.max[2]);
+          if (overlapMax > overlapMin) {
+            const zMid = 0.5 * (overlapMin + overlapMax);
+            const fromFront = 0.5 * (numZ0 + numZ1) >= 0.5 * (qb.min[2] + qb.max[2]);
+            const clipQuadZ = (zLo: number, zHi: number) =>
+              quadMfs[qi].intersect(
+                Manifold.cube([qb.max[0] - qb.min[0] + 4, qb.max[1] - qb.min[1] + 4, zHi - zLo], false).translate([
+                  qb.min[0] - 2,
+                  qb.min[1] - 2,
+                  zLo,
+                ])
+              );
+            if (fromFront) {
+              if (numZ0 < zMid) {
+                nm = nm.subtract(clipQuadZ(qb.min[2] - 2, zMid));
+              }
+              const cutZ0 = zMid - clearance;
+              const cutZ1 = qb.max[2] + 2;
+              if (cutZ1 > cutZ0) {
+                quadMfs[qi] = quadMfs[qi].subtract(Manifold.extrude(cut2d, cutZ1 - cutZ0).translate([0, 0, cutZ0]));
+              }
+            } else {
+              if (numZ1 > zMid) {
+                nm = nm.subtract(clipQuadZ(zMid, qb.max[2] + 2));
+              }
+              const cutZ0 = qb.min[2] - 2;
+              const cutZ1 = zMid + clearance;
+              if (cutZ1 > cutZ0) {
+                quadMfs[qi] = quadMfs[qi].subtract(Manifold.extrude(cut2d, cutZ1 - cutZ0).translate([0, 0, cutZ0]));
+              }
+            }
+          }
         }
       }
     }
     numMfs[h] = nm;
+  }
+
+  if (!skipBooleans) {
+    // Number-vs-Number relief cutting (force_cut_numbers first, then front-to-back)
+    const ordered = Object.keys(numMfs)
+      .map(Number)
+      .sort((a, b) => {
+        const pa = cfg.numbers[a].force_cut_numbers ? 0 : 1;
+        const pb = cfg.numbers[b].force_cut_numbers ? 0 : 1;
+        if (pa !== pb) return pa - pb;
+        const za = cfg.numbers[a].z_offset + cfg.numbers[a].thickness;
+        const zb = cfg.numbers[b].z_offset + cfg.numbers[b].thickness;
+        if (zb !== za) return zb - za;
+        return a - b;
+      });
+    for (let i = 0; i < ordered.length; i++) {
+      const fh = ordered[i];
+      const fb = numMfs[fh].boundingBox();
+      for (let j = i + 1; j < ordered.length; j++) {
+        const bh = ordered[j];
+        const bb = numMfs[bh].boundingBox();
+        if (
+          fb.max[0] < bb.min[0] || fb.min[0] > bb.max[0] ||
+          fb.max[1] < bb.min[1] || fb.min[1] > bb.max[1] ||
+          fb.max[2] < bb.min[2] || fb.min[2] > bb.max[2]
+        ) {
+          continue;
+        }
+        const cutZ0 = fb.min[2] - clearance;
+        const cutZ1 = bb.max[2] + 2;
+        if (cutZ1 > cutZ0) {
+          const cutVol = Manifold.extrude(num2Ds[fh].offset(clearance), cutZ1 - cutZ0).translate([0, 0, cutZ0]);
+          numMfs[bh] = numMfs[bh].subtract(cutVol);
+        }
+      }
+    }
+
+    // Number-vs-Tick booleans
+    for (const [thStr, tm] of Object.entries(tickMfs)) {
+      const th = Number(thStr);
+      const tb = tm.boundingBox();
+      for (const [nhStr, nm] of Object.entries(numMfs)) {
+        const nh = Number(nhStr);
+        const nb = nm.boundingBox();
+        if (
+          tb.max[0] < nb.min[0] || tb.min[0] > nb.max[0] ||
+          tb.max[1] < nb.min[1] || tb.min[1] > nb.max[1] ||
+          tb.max[2] < nb.min[2] || tb.min[2] > nb.max[2]
+        ) {
+          continue;
+        }
+        if (cfg.numbers[nh].force_cut_numbers) {
+          const cutZ0 = nb.min[2] - clearance;
+          const cutZ1 = nb.max[2] + clearance;
+          if (cutZ1 > cutZ0) {
+            tickMfs[th] = tickMfs[th].subtract(Manifold.extrude(num2Ds[nh].offset(clearance), cutZ1 - cutZ0).translate([0, 0, cutZ0]));
+          }
+        } else {
+          const cutZ0 = tb.min[2] - clearance;
+          const cutZ1 = tb.max[2] + clearance;
+          if (cutZ1 > cutZ0) {
+            numMfs[nh] = numMfs[nh].subtract(Manifold.extrude(tick2Ds[th].offset(clearance), cutZ1 - cutZ0).translate([0, 0, cutZ0]));
+          }
+        }
+      }
+    }
   }
 
   // Return numbers in local coordinates (0, 0, 0)
