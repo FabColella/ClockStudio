@@ -32,6 +32,7 @@ export class ClockViewport {
   private tickMeshes = new Map<number, THREE.Mesh>();
   private handMeshes = new Map<'hour' | 'minute' | 'second', THREE.Mesh>();
   private activeTab: 'numbers' | 'plate' | 'hands' = 'numbers';
+  private activeHandKind: 'hour' | 'minute' | 'second' = 'minute';
   private enableTabDimming: boolean;
   private interactive: boolean;
 
@@ -247,6 +248,11 @@ export class ClockViewport {
   setActiveEditorTab(tab: 'numbers' | 'plate' | 'hands'): void {
     this.activeTab = tab;
     this.applyTabOpacity();
+    this.updateSelectionBoxes();
+  }
+
+  setActiveHandKind(kind: 'hour' | 'minute' | 'second'): void {
+    this.activeHandKind = kind;
     this.updateSelectionBoxes();
   }
 
@@ -478,7 +484,8 @@ export class ClockViewport {
         this.maskScene.add(clone);
       });
     } else if (this.activeTab === 'hands') {
-      this.handMeshes.forEach((hm) => {
+      const hm = this.handMeshes.get(this.activeHandKind);
+      if (hm) {
         const mat = hm.material as THREE.MeshStandardMaterial;
         mat.emissive.copy(accentColor);
         mat.emissiveIntensity = 0.14;
@@ -487,7 +494,7 @@ export class ClockViewport {
         clone.rotation.copy(hm.rotation);
         clone.scale.copy(hm.scale);
         this.maskScene.add(clone);
-      });
+      }
     }
   }
 

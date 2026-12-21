@@ -4,13 +4,14 @@ import { export3mfBlob, exportStlZipBlob } from '../geometry/exporter';
 import { applyHandPreset, compileMathExpr, computeHandPhysics, handCenterlineToFormula, handWidthToFormula, presetToFormulas } from '../geometry/handsEngine';
 import { plateShapeToFormula, plateStyleToFormula } from '../geometry/manifoldEngine';
 import { availableLanguages, getLanguage, onLanguageChange, setLanguage, tr } from '../i18n/translator';
-import { DEFAULT_FILAMENT_COLORS, HandCenterlinePreset, HandKind, HandShaftType, HandStylePreset, HandWidthPreset, MovementTorqueType, PRINTER_BEDS, shouldSplitPlate } from '../models/config';
+import { DEFAULT_FILAMENT_COLORS, HandCenterlinePreset, HandKind, HandShaftType, HandStylePreset, HandTipPreset, HandWidthPreset, MovementTorqueType, PRINTER_BEDS, shouldSplitPlate } from '../models/config';
 import { AppStore } from '../state/store';
 import { availableThemes, getThemeKey, onThemeChange, setTheme } from '../theme/themeManager';
 import { PlateArrangementViewport } from './plateArrangementViewport';
 import { ClockViewport } from './viewport';
 import { renderIconSvg } from './icons';
 import { IconButton } from './widgets/iconButton';
+import { makeFormulaCombobox } from './widgets/formulaCombobox';
 
 let setStatusTip: (msg: string) => void = () => {};
 
@@ -243,9 +244,8 @@ function makeSliderSpin(
   range.step = String(step);
   const num = document.createElement('input');
   num.type = 'number';
-  num.min = String(min);
-  num.max = String(max);
   num.step = String(step);
+  const clampInput = (v: number) => (min >= 0 ? Math.max(0, v) : v);
 
   let pendingSnap = '';
   const grabSnap = () => {
@@ -278,10 +278,10 @@ function makeSliderSpin(
       }
       const effStep = ev.altKey ? 0.1 : step;
       const dir = ev.deltaY < 0 ? 1 : -1;
-      const next = Math.max(min, Math.min(max, Number((getVal() + dir * effStep).toFixed(4))));
+      const next = clampInput(Number((getVal() + dir * effStep).toFixed(4)));
       row.classList.remove('is-mixed');
       num.placeholder = '';
-      range.value = String(next);
+      range.value = String(Math.max(min, Math.min(max, next)));
       num.value = String(next);
       setVal(next);
       numWheelTimer = window.setTimeout(() => {
@@ -296,7 +296,7 @@ function makeSliderSpin(
     const mixed = isMixed ? isMixed() : false;
     row.classList.toggle('is-mixed', mixed);
     const v = getVal();
-    range.value = String(v);
+    range.value = String(Math.max(min, Math.min(max, v)));
     if (mixed) {
       num.value = '';
       num.placeholder = 'Mixed';
@@ -320,10 +320,15 @@ function makeSliderSpin(
     if (onRelease) onRelease(pendingSnap);
   });
   num.addEventListener('change', () => {
-    const v = Math.max(min, Math.min(max, Number(num.value)));
+    const parsed = Number(num.value);
+    if (!Number.isFinite(parsed)) {
+      sync();
+      return;
+    }
+    const v = clampInput(parsed);
     row.classList.remove('is-mixed');
     num.placeholder = '';
-    range.value = String(v);
+    range.value = String(Math.max(min, Math.min(max, v)));
     num.value = String(v);
     setVal(v);
     if (onRelease) onRelease(pendingSnap);
@@ -833,6 +838,7 @@ export function mountApp(rootEl: HTMLElement): void {
     activeHandKind,
     (k) => {
       activeHandKind = k;
+      viewport.setActiveHandKind(k);
       refreshHandsUI();
     }
   );
@@ -960,20 +966,35 @@ export function mountApp(rootEl: HTMLElement): void {
   handWidthRow.addEventListener('mouseleave', () => setStatusTip(tr('editor.ready')));
   handsCard.append(handWidthRow, handWidthErr);
 
-  const tipCircleToggleRow = document.createElement('label');
-  tipCircleToggleRow.className = 'row-check';
+  const tipCircleToggleRow = document.createElement('div');
+  tipCircleToggleRow.className = 'row';
   tipCircleToggleRow.style.marginTop = '6px';
-  const tipCircleChk = document.createElement('input');
-  tipCircleChk.type = 'checkbox';
-  const tipCircleLbl = document.createElement('span');
-  tipCircleChk.addEventListener('change', () => {
+  const tipCircleLbl = document.createElement('label');
+  const tipPresetSel = document.createElement('select');
+  const tipPresetKeys: HandTipPreset[] = ['none', 'hollow_ring', 'solid_disc', 'tail_ring', 'tail_disc'];
+  tipPresetKeys.forEach((p) => {
+    const opt = document.createElement('option');
+    opt.value = p;
+    tipPresetSel.appendChild(opt);
+  });
+  tipPresetSel.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+  tipPresetSel.addEventListener('change', () => {
+    const val = tipPresetSel.value as HandTipPreset;
     commitHands(() => {
-      store.config.hands[activeHandKind].tip_circle_enabled = tipCircleChk.checked;
+      const hc = store.config.hands[activeHandKind];
+      hc.tip_preset = val;
+      hc.tip_circle_enabled = val !== 'none';
+      if (val !== 'none' && hc.tip_circle_diam_mm <= 0.5) {
+        hc.tip_circle_diam_mm = Math.max(10, hc.base_width_mm * 1.8);
+      }
+      if ((val === 'hollow_ring' || val === 'tail_ring') && hc.tip_circle_hole_mm <= 0.5) {
+        hc.tip_circle_hole_mm = hc.tip_circle_diam_mm * 0.5;
+      }
     });
     refreshHandsUI();
   });
-  tipCircleToggleRow.append(tipCircleChk, tipCircleLbl);
-  tipCircleToggleRow.addEventListener('mouseenter', () => setStatusTip(tr('tips.hands.tip_circle_enable')));
+  tipCircleToggleRow.append(tipCircleLbl, tipPresetSel);
+  tipCircleToggleRow.addEventListener('mouseenter', () => setStatusTip(tr('tips.hands.tip_preset')));
   tipCircleToggleRow.addEventListener('mouseleave', () => setStatusTip(tr('editor.ready')));
   handsCard.appendChild(tipCircleToggleRow);
 
@@ -1046,7 +1067,7 @@ export function mountApp(rootEl: HTMLElement): void {
   const hWaveEnd = makeSliderSpin('hands.wave_end', 0.2, 0.95, 0.05,
     () => store.config.hands[activeHandKind].wave_end_t,
     (v) => { commitHands(() => { store.config.hands[activeHandKind].wave_end_t = v; }); refreshHandsAdvisor(); });
-  const hSpiralTurns = makeSliderSpin('hands.spiral_turns', 0, 4, 0.25,
+  const hSpiralTurns = makeSliderSpin('hands.spiral_turns', -4, 4, 0.25,
     () => store.config.hands[activeHandKind].spiral_turns,
     (v) => { commitHands(() => { store.config.hands[activeHandKind].spiral_turns = v; }); refreshHandsAdvisor(); });
   const hSwellPos = makeSliderSpin('hands.swell_pos', 0.15, 0.85, 0.05,
@@ -1069,6 +1090,118 @@ export function mountApp(rootEl: HTMLElement): void {
     hSpiralTurns.el, hSwellPos.el, hSwellAmt.el,
     hTipDiam.el, hTipHole.el, hTipPos.el
   );
+  // Place preset-dependent modifiers directly below their respective combobox/toggle via shared FormulaCombobox
+  const handCenterSep = document.createElement('hr');
+  handCenterSep.className = 'subframe-sep';
+  const handWidthSep = document.createElement('hr');
+  handWidthSep.className = 'subframe-sep';
+
+  const getActiveCenterPreset = (): HandCenterlinePreset => {
+    const hc = store.config.hands[activeHandKind];
+    return (
+      hc.centerline_preset ??
+      (hc.preset === 'wiggly_straight' ? 'wiggly_straight' : hc.preset === 'spiral' ? 'spiral' : 'straight')
+    );
+  };
+  const getActiveWidthPreset = (): HandWidthPreset => {
+    const hc = store.config.hands[activeHandKind];
+    return (
+      hc.width_preset ??
+      (hc.preset === 'baton' ? 'baton' : hc.preset === 'swell_taper' ? 'swell_taper' : 'taper')
+    );
+  };
+
+  const handCenterCombo = makeFormulaCombobox<HandCenterlinePreset>({
+    labelKey: 'hands.centerline',
+    tipKey: 'tips.hands.centerline',
+    toggleTipKey: 'hands.advanced_mode',
+    options: [
+      { value: 'straight', labelKey: 'hands.centerline_straight' },
+      { value: 'wiggly_straight', labelKey: 'hands.centerline_wiggly_straight' },
+      { value: 'spiral', labelKey: 'hands.centerline_spiral' },
+    ],
+    presetControls: {
+      wiggly_straight: [hWaveAmp.el, hWaveFreq.el, hWaveEnd.el],
+      spiral: [hSpiralTurns.el],
+    },
+    getContextKey: () => activeHandKind,
+    getPreset: getActiveCenterPreset,
+    onPresetChange: (v) => {
+      commitHands(() => {
+        store.config.hands[activeHandKind].centerline_preset = v;
+      });
+      refreshHandsUI();
+    },
+    isFormulaMode: () => {
+      const hc = store.config.hands[activeHandKind];
+      return Boolean(hc.centerline_formula_enabled ?? hc.advanced_mode);
+    },
+    onToggleFormula: (enabled) => {
+      commitHands(() => {
+        store.config.hands[activeHandKind].centerline_formula_enabled = enabled;
+      });
+      refreshHandsUI();
+    },
+    getFormula: () => store.config.hands[activeHandKind].formula_centerline,
+    onFormulaChange: (val) => {
+      commitHands(() => {
+        store.config.hands[activeHandKind].formula_centerline = val;
+      });
+    },
+    presetToFormula: () => handCenterlineToFormula(store.config.hands[activeHandKind]),
+    onStatusTip: (msg) => setStatusTip(msg),
+    tr,
+  });
+
+  const handWidthCombo = makeFormulaCombobox<HandWidthPreset>({
+    labelKey: 'hands.width',
+    tipKey: 'tips.hands.width',
+    toggleTipKey: 'hands.advanced_mode',
+    options: [
+      { value: 'taper', labelKey: 'hands.width_taper' },
+      { value: 'baton', labelKey: 'hands.width_baton' },
+      { value: 'swell_taper', labelKey: 'hands.width_swell_taper' },
+    ],
+    presetControls: {
+      swell_taper: [hSwellPos.el, hSwellAmt.el],
+    },
+    getContextKey: () => activeHandKind,
+    getPreset: getActiveWidthPreset,
+    onPresetChange: (v) => {
+      commitHands(() => {
+        store.config.hands[activeHandKind].width_preset = v;
+      });
+      refreshHandsUI();
+    },
+    isFormulaMode: () => {
+      const hc = store.config.hands[activeHandKind];
+      return Boolean(hc.width_formula_enabled ?? hc.advanced_mode);
+    },
+    onToggleFormula: (enabled) => {
+      commitHands(() => {
+        store.config.hands[activeHandKind].width_formula_enabled = enabled;
+      });
+      refreshHandsUI();
+    },
+    getFormula: () => store.config.hands[activeHandKind].formula_width,
+    onFormulaChange: (val) => {
+      commitHands(() => {
+        store.config.hands[activeHandKind].formula_width = val;
+      });
+    },
+    presetToFormula: () => handWidthToFormula(store.config.hands[activeHandKind]),
+    onStatusTip: (msg) => setStatusTip(msg),
+    tr,
+  });
+
+  handCenterRow.style.display = 'none';
+  handCenterErr.style.display = 'none';
+  handWidthRow.style.display = 'none';
+  handWidthErr.style.display = 'none';
+  handCenterRow.before(handCenterCombo.el, handCenterSep);
+  handWidthRow.before(handWidthCombo.el, handWidthSep);
+  tipCircleToggleRow.after(hTipDiam.el, hTipHole.el, hTipPos.el);
+  handStyleCard.style.display = 'none';
 
   // Advanced Formula Card
   const handFormulaCard = document.createElement('div');
@@ -1319,55 +1452,26 @@ export function mountApp(rootEl: HTMLElement): void {
     });
     handSubTabs.setActive(activeHandKind);
     void kindBtns;
-    const cFormulaOn = Boolean(hc.centerline_formula_enabled ?? hc.advanced_mode);
-    const wFormulaOn = Boolean(hc.width_formula_enabled ?? hc.advanced_mode);
-    const cPreset: HandCenterlinePreset =
-      hc.centerline_preset ??
-      (hc.preset === 'wiggly_straight' ? 'wiggly_straight' : hc.preset === 'spiral' ? 'spiral' : 'straight');
-    const wPreset: HandWidthPreset =
-      hc.width_preset ??
-      (hc.preset === 'baton' ? 'baton' : hc.preset === 'swell_taper' ? 'swell_taper' : 'taper');
     const tipOn = Boolean(hc.tip_circle_enabled ?? (hc.preset === 'tip_circle' || hc.tip_circle_diam_mm > 0.5));
+    const tipPreset: HandTipPreset =
+      hc.tip_preset ??
+      (tipOn ? (hc.tip_circle_hole_mm > 0.4 ? 'hollow_ring' : 'solid_disc') : 'none');
+    handCenterCombo.sync();
+    handWidthCombo.sync();
+    handCenterRow.style.display = 'none';
+    handCenterErr.style.display = 'none';
+    handWidthRow.style.display = 'none';
+    handWidthErr.style.display = 'none';
 
-    handCenterLbl.textContent = tr('hands.centerline');
-    Array.from(handCenterSel.options).forEach((o) => {
-      o.textContent = tr(`hands.centerline_${o.value}`);
+    tipCircleLbl.textContent = tr('hands.tip_preset');
+    Array.from(tipPresetSel.options).forEach((o) => {
+      o.textContent = tr(`hands.tip_${o.value}`);
     });
-    handCenterSel.value = cPreset;
-    handCenterSel.style.display = cFormulaOn ? 'none' : '';
-    handCenterInput.value = hc.formula_centerline;
-    handCenterInput.style.display = cFormulaOn ? '' : 'none';
-    handCenterErr.style.display = cFormulaOn ? '' : 'none';
-    handCenterBtn.classList.toggle('active', cFormulaOn);
-
-    handWidthLbl.textContent = tr('hands.width');
-    Array.from(handWidthSel.options).forEach((o) => {
-      o.textContent = tr(`hands.width_${o.value}`);
-    });
-    handWidthSel.value = wPreset;
-    handWidthSel.style.display = wFormulaOn ? 'none' : '';
-    handWidthInput.value = hc.formula_width;
-    handWidthInput.style.display = wFormulaOn ? '' : 'none';
-    handWidthErr.style.display = wFormulaOn ? '' : 'none';
-    handWidthBtn.classList.toggle('active', wFormulaOn);
-
-    tipCircleLbl.textContent = tr('hands.tip_circle_enable');
-    tipCircleChk.checked = tipOn;
-
-    // Show only relevant style modifier sliders
-    const showWave = !cFormulaOn && cPreset === 'wiggly_straight';
-    const showSpiral = !cFormulaOn && cPreset === 'spiral';
-    const showSwell = !wFormulaOn && wPreset === 'swell_taper';
-    hWaveAmp.el.style.display = showWave ? '' : 'none';
-    hWaveFreq.el.style.display = showWave ? '' : 'none';
-    hWaveEnd.el.style.display = showWave ? '' : 'none';
-    hSpiralTurns.el.style.display = showSpiral ? '' : 'none';
-    hSwellPos.el.style.display = showSwell ? '' : 'none';
-    hSwellAmt.el.style.display = showSwell ? '' : 'none';
-    hTipDiam.el.style.display = tipOn ? '' : 'none';
-    hTipHole.el.style.display = tipOn ? '' : 'none';
-    hTipPos.el.style.display = tipOn ? '' : 'none';
-    handStyleCard.style.display = showWave || showSpiral || showSwell || tipOn ? '' : 'none';
+    tipPresetSel.value = tipPreset;
+    hTipDiam.el.style.display = tipPreset !== 'none' ? '' : 'none';
+    hTipHole.el.style.display = tipPreset === 'hollow_ring' || tipPreset === 'tail_ring' ? '' : 'none';
+    hTipPos.el.style.display = tipPreset === 'hollow_ring' || tipPreset === 'solid_disc' ? '' : 'none';
+    handStyleCard.style.display = 'none';
 
     handColorLbl.textContent = tr('editor.color1');
     handColorPicker.sync();
@@ -1415,21 +1519,7 @@ export function mountApp(rootEl: HTMLElement): void {
     fwInput.style.display = isAdv ? '' : 'none';
     fHintEl.style.display = isAdv ? '' : 'none';
     fErrEl.style.display = isAdv ? '' : 'none';
-
-    const p = hc.preset;
-    hWaveAmp.el.style.display = p === 'wiggly_straight' ? '' : 'none';
-    hWaveFreq.el.style.display = p === 'wiggly_straight' ? '' : 'none';
-    hWaveEnd.el.style.display = p === 'wiggly_straight' ? '' : 'none';
-    hSpiralTurns.el.style.display = p === 'spiral' ? '' : 'none';
-    hSwellPos.el.style.display = p === 'swell_taper' ? '' : 'none';
-    hSwellAmt.el.style.display = p === 'swell_taper' ? '' : 'none';
-    hTipDiam.el.style.display = p === 'tip_circle' ? '' : 'none';
-    hTipHole.el.style.display = p === 'tip_circle' ? '' : 'none';
-    hTipPos.el.style.display = p === 'tip_circle' ? '' : 'none';
-    handStyleCard.style.display =
-      !isAdv && (p === 'wiggly_straight' || p === 'spiral' || p === 'swell_taper' || p === 'tip_circle')
-        ? ''
-        : 'none';
+    handStyleCard.style.display = 'none';
 
     // Per-hand independent shaft attachment controls
     shaftRow.style.display = activeHandKind === 'minute' ? '' : 'none';

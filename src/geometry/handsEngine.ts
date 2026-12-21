@@ -3,6 +3,7 @@ import {
   HandKind,
   HandsConfig,
   HandStylePreset,
+  HandTipPreset,
   ProjectConfig,
   SingleHandConfig,
 } from '../models/config';
@@ -224,10 +225,8 @@ export function handCenterlineToFormula(hand: SingleHandConfig): string {
     return `sin(t * pi * ${freq2}) * ${amp} * (1 - smoothstep(${fadeStart}, ${fadeEnd}, t))`;
   }
   if (cPreset === 'spiral') {
-    const turns = Number(Math.max(0.25, hand.spiral_turns).toFixed(2));
-    const L = Math.max(15, hand.length_mm);
-    const maxR = Number(Math.min(L * 0.22, 24).toFixed(2));
-    return `(1 - step(0.55, t)) * sin((t / 0.55) * pi) * ${maxR} * sin((t / 0.55) * ${turns} * 2 * pi)`;
+    const bend = Number((hand.spiral_turns * 10).toFixed(2));
+    return `-${bend} * t^2`;
   }
   return '0';
 }
@@ -302,6 +301,7 @@ export function applyHandPreset(hand: SingleHandConfig, preset: HandStylePreset)
       break;
     case 'tip_circle':
       hand.tip_circle_enabled = true;
+      hand.tip_preset = 'hollow_ring';
       hand.tip_circle_diam_mm = Math.max(10, hand.base_width_mm * 1.8);
       hand.tip_circle_hole_mm = hand.tip_circle_diam_mm * 0.5;
       hand.tip_circle_pos = 0.82;
@@ -337,6 +337,9 @@ export function sampleHandOutline(hand: SingleHandConfig, segments = 80): HandOu
     hand.width_preset ??
     (hand.preset === 'baton' ? 'baton' : hand.preset === 'swell_taper' ? 'swell_taper' : 'taper');
   const tipCircleOn = (hand.tip_circle_enabled ?? (hand.preset === 'tip_circle' || hand.tip_circle_diam_mm > 0.5)) && hand.tip_circle_diam_mm > 0.5;
+  const tipPreset: HandTipPreset =
+    hand.tip_preset ??
+    (tipCircleOn ? (hand.tip_circle_hole_mm > 0.4 ? 'hollow_ring' : 'solid_disc') : 'none');
 
   let customY: ExprNode | undefined;
   let customW: ExprNode | undefined;
@@ -366,7 +369,10 @@ export function sampleHandOutline(hand: SingleHandConfig, segments = 80): HandOu
     widths.push(w);
   }
 
-  let tipCenter: [number, number] | undefined;
+  let tipCenter: [number, number] | undefined =
+    (tipPreset === 'tail_ring' || tipPreset === 'tail_disc') && hand.tip_circle_diam_mm > 0.5
+      ? [-tail, 0]
+      : undefined;
 
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
@@ -382,16 +388,8 @@ export function sampleHandOutline(hand: SingleHandConfig, segments = 80): HandOu
       const fade = 1 - smoothstepVal(fadeEnd - 0.15, fadeEnd, t);
       y = Math.sin(t * Math.PI * 2 * hand.wave_frequency) * hand.wave_amplitude_mm * fade;
     } else if (cPreset === 'spiral') {
-      const turns = Math.max(0.25, hand.spiral_turns);
-      const spiralEnd = 0.55;
-      if (t < spiralEnd) {
-        const u = t / spiralEnd;
-        const angle = u * turns * Math.PI * 2;
-        const maxR = Math.min(L * 0.22, 24);
-        const r = Math.sin(u * Math.PI) * maxR;
-        x = u * spiralEnd * L + r * Math.cos(angle) * 0.35;
-        y = r * Math.sin(angle);
-      }
+      const bend = hand.spiral_turns * 10;
+      y = -bend * t * t;
     }
 
     if (useWidthFormula && customW) {
@@ -409,7 +407,12 @@ export function sampleHandOutline(hand: SingleHandConfig, segments = 80): HandOu
     centerPts.push([x, y]);
     widths.push(w);
 
-    if (tipCircleOn && !tipCenter && t >= clampVal(hand.tip_circle_pos, 0.2, 0.98)) {
+    if (
+      (tipPreset === 'hollow_ring' || tipPreset === 'solid_disc') &&
+      hand.tip_circle_diam_mm > 0.5 &&
+      !tipCenter &&
+      t >= clampVal(hand.tip_circle_pos, 0.2, 0.98)
+    ) {
       tipCenter = [x, y];
     }
   }
@@ -609,14 +612,22 @@ export function buildHandManifold(
   const collar2d = CrossSection.circle(collarR, 40);
   body2d = body2d.add(collar2d);
 
-  if (hand.tip_circle_diam_mm > 0.5 && outline.tipCenter) {
+  const tipCircleFallbackOn =
+    (hand.tip_circle_enabled ?? (hand.preset === 'tip_circle' || hand.tip_circle_diam_mm > 0.5)) &&
+    hand.tip_circle_diam_mm > 0.5;
+  const tipPreset: HandTipPreset =
+    hand.tip_preset ??
+    (tipCircleFallbackOn ? (hand.tip_circle_hole_mm > 0.4 ? 'hollow_ring' : 'solid_disc') : 'none');
+  if (tipPreset !== 'none' && hand.tip_circle_diam_mm > 0.5 && outline.tipCenter) {
     const rOut = hand.tip_circle_diam_mm * 0.5;
-    let ring = CrossSection.circle(rOut, 36);
-    const rIn = Math.min(rOut - 0.8, hand.tip_circle_hole_mm * 0.5);
-    if (rIn > 0.4) {
-      ring = ring.subtract(CrossSection.circle(rIn, 32));
+    const [cx, cy] = outline.tipCenter;
+    body2d = body2d.add(CrossSection.circle(rOut, 36).translate(cx, cy));
+    if (tipPreset === 'hollow_ring' || tipPreset === 'tail_ring') {
+      const rIn = Math.min(rOut - 0.8, hand.tip_circle_hole_mm * 0.5);
+      if (rIn > 0.4) {
+        body2d = body2d.subtract(CrossSection.circle(rIn, 32).translate(cx, cy));
+      }
     }
-    body2d = body2d.add(ring.translate(outline.tipCenter[0], outline.tipCenter[1]));
   }
 
   const thick = Math.max(0.8, hand.thickness_mm);

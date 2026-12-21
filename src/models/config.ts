@@ -104,6 +104,7 @@ export type HandKind = 'hour' | 'minute' | 'second';
 export type HandShaftType = 'euroshaft' | 'round';
 export type HandCenterlinePreset = 'straight' | 'wiggly_straight' | 'spiral';
 export type HandWidthPreset = 'taper' | 'baton' | 'swell_taper';
+export type HandTipPreset = 'none' | 'hollow_ring' | 'solid_disc' | 'tail_ring' | 'tail_disc';
 export type HandStylePreset =
   | 'classic'
   | 'wiggly_straight'
@@ -154,6 +155,7 @@ export interface SingleHandConfig {
   centerline_formula_enabled?: boolean;
   width_formula_enabled?: boolean;
   tip_circle_enabled?: boolean;
+  tip_preset?: HandTipPreset;
 }
 
 export interface HandsConfig {
@@ -307,6 +309,7 @@ export function defaultHandsConfig(): HandsConfig {
       centerline_formula_enabled: false,
       width_formula_enabled: false,
       tip_circle_enabled: false,
+      tip_preset: 'none',
     },
     minute: {
       visible: true,
@@ -334,6 +337,7 @@ export function defaultHandsConfig(): HandsConfig {
       centerline_formula_enabled: false,
       width_formula_enabled: false,
       tip_circle_enabled: false,
+      tip_preset: 'none',
     },
     second: {
       visible: false,
@@ -361,6 +365,7 @@ export function defaultHandsConfig(): HandsConfig {
       centerline_formula_enabled: false,
       width_formula_enabled: false,
       tip_circle_enabled: true,
+      tip_preset: 'hollow_ring',
     },
   };
 }
@@ -436,6 +441,13 @@ export function projectConfigFromRaw(raw: Record<string, any>): ProjectConfig {
         }
         if (hk.tip_circle_enabled === undefined) {
           dst.tip_circle_enabled = dst.preset === 'tip_circle' || dst.tip_circle_diam_mm > 0.5;
+        }
+        if (hk.tip_preset === undefined) {
+          dst.tip_preset = dst.tip_circle_enabled
+            ? dst.tip_circle_hole_mm > 0.4
+              ? 'hollow_ring'
+              : 'solid_disc'
+            : 'none';
         }
       }
     }
