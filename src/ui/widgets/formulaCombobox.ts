@@ -59,9 +59,9 @@ export function makeFormulaCombobox<T extends string>(
   row.append(label, select, input, btn);
 
   const meta = document.createElement('div');
-  meta.className = 'formula-meta';
-  meta.style.marginTop = '-4px';
-  meta.style.marginBottom = '6px';
+  meta.className = 'formula-meta formula-collapse';
+  const metaInner = document.createElement('div');
+  metaInner.className = 'formula-collapse-inner';
 
   const hint = document.createElement('div');
   hint.style.fontSize = '11px';
@@ -71,11 +71,15 @@ export function makeFormulaCombobox<T extends string>(
   err.style.fontSize = '11px';
   err.style.color = '#dc2626';
 
-  if (opts.hintKey) meta.appendChild(hint);
-  meta.appendChild(err);
+  if (opts.hintKey) metaInner.appendChild(hint);
+  metaInner.appendChild(err);
+  meta.appendChild(metaInner);
 
   const presetOptionsWrap = document.createElement('div');
-  presetOptionsWrap.className = 'formula-preset-options';
+  presetOptionsWrap.className = 'formula-preset-options formula-collapse';
+  const presetOptionsInner = document.createElement('div');
+  presetOptionsInner.className = 'formula-collapse-inner';
+  presetOptionsWrap.appendChild(presetOptionsInner);
 
   const uniqueControls: HTMLElement[] = [];
   if (opts.presetControls) {
@@ -84,7 +88,7 @@ export function makeFormulaCombobox<T extends string>(
       for (const ctrl of list) {
         if (!uniqueControls.includes(ctrl)) {
           uniqueControls.push(ctrl);
-          presetOptionsWrap.appendChild(ctrl);
+          presetOptionsInner.appendChild(ctrl);
         }
       }
     }
@@ -122,6 +126,7 @@ export function makeFormulaCombobox<T extends string>(
     dirtyMap.set(ctxKey(), input.value.trim().length > 0);
     const res = compileMathExpr(input.value);
     err.textContent = res.error ? res.error : '';
+    meta.classList.toggle('is-collapsed', !opts.hintKey && !err.textContent);
     if (!res.error) {
       opts.onFormulaChange(input.value);
     }
@@ -153,15 +158,14 @@ export function makeFormulaCombobox<T extends string>(
     select.style.display = formulaOn ? 'none' : '';
     input.value = formulaVal;
     input.style.display = formulaOn ? '' : 'none';
-    meta.style.display = formulaOn ? '' : 'none';
     btn.classList.toggle('active', formulaOn);
-
     validate(formulaVal, formulaOn);
+    meta.classList.toggle('is-collapsed', !formulaOn || (!opts.hintKey && !err.textContent));
 
     if (uniqueControls.length > 0) {
-      presetOptionsWrap.style.display = formulaOn ? 'none' : '';
-      if (!formulaOn && opts.presetControls) {
-        const activeSet = new Set<HTMLElement>(opts.presetControls[preset] ?? []);
+      const activeSet = new Set<HTMLElement>(!formulaOn && opts.presetControls ? opts.presetControls[preset] ?? [] : []);
+      presetOptionsWrap.classList.toggle('is-collapsed', formulaOn || activeSet.size === 0);
+      if (!formulaOn && activeSet.size > 0) {
         for (const ctrl of uniqueControls) {
           ctrl.style.display = activeSet.has(ctrl) ? '' : 'none';
         }

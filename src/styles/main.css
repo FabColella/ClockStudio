@@ -1223,3 +1223,29 @@ kbd {
   border-color: var(--accent);
   color: #ffffff;
 }
+
+.formula-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition: grid-template-rows 0.22s ease, opacity 0.18s ease;
+}
+
+.formula-collapse.is-collapsed {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.formula-collapse > .formula-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.formula-combobox > .row {
+  margin-bottom: 0;
+}
+
+.formula-combobox > .formula-collapse:not(.is-collapsed) {
+  margin-top: 6px;
+}

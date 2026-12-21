@@ -31,7 +31,9 @@ if errorlevel 1 (
     exit /b 1
 )
 
-git add package.json package-lock.json
+node -e "const fs=require('fs'),p='src/changelog.json',c=JSON.parse(fs.readFileSync(p,'utf8'));if(c[0]&&c[0].version==='Upcoming'){c[0].version='%TAG%';c[0].date=new Date().toISOString().slice(0,10);fs.writeFileSync(p,JSON.stringify(c,null,2)+'\n');}"
+
+git add package.json package-lock.json src/changelog.json
 git commit -m "Release %TAG%"
 if errorlevel 1 (
     echo ERROR: Failed to commit version bump.

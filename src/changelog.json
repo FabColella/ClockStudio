@@ -4,6 +4,20 @@
     "date": "",
     "notes": {
       "en": [
+        "Changelog now automatically stamps release version numbers and dates",
+        "Added smooth animations when expanding or collapsing formula options"
+      ],
+      "it": [
+        "Il changelog aggiorna automaticamente numero di versione e data ad ogni rilascio",
+        "Aggiunta un'animazione fluida per mostrare e nascondere le opzioni delle formule"
+      ]
+    }
+  },
+  {
+    "version": "v0.0.3",
+    "date": "2026-12-21",
+    "notes": {
+      "en": [
         "Replaced presets with 12 redesigned Samples, including Modern Clock, with accurate previews",
         "Added a clickable version changelog in the bottom-right status bar",
         "Redesigned Hands tab with Hour/Minute/Second subtabs, formula toggles, and Circle presets",
