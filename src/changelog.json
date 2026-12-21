@@ -1,7 +1,7 @@
 [
   {
-    "version": "Upcoming",
-    "date": "",
+    "version": "v0.0.4",
+    "date": "2026-12-21",
     "notes": {
       "en": [
         "Changelog now automatically stamps release version numbers and dates",
