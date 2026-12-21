@@ -37,23 +37,23 @@
     "redo_tip": "Redo (Ctrl+Y)"
   },
   "home": {
-    "title": "Clock Studio — Projects & Presets",
+    "title": "Clock Studio — Projects & Samples",
     "new_project": "New Project",
     "open_json": "Open JSON...",
     "save_json": "Save JSON...",
-    "search_placeholder": "Search presets (e.g. bauhaus, nordic, ellipse, titanium...)",
+    "search_placeholder": "Search samples (e.g. modern, bauhaus, nordic, roman...)",
     "load_preset": "Load in Editor",
     "my_clocks": "My Saved Clocks",
     "save_to_library": "Save Current",
     "delete": "Delete",
     "no_saved": "No saved clocks yet. Save the current project or open a JSON file.",
-    "presets_title": "Built-in Presets",
-    "preset_loaded": "Preset loaded: {name}",
+    "presets_title": "Samples",
+    "preset_loaded": "Sample loaded: {name}",
     "new_initialized": "New project initialized",
     "saved": "Saved: {path}",
     "open_dialog_title": "Open JSON Configuration",
     "save_dialog_title": "Save JSON Configuration",
-    "preset_error_title": "Preset Error",
+    "preset_error_title": "Sample Error",
     "save_error_title": "Save Error"
   },
   "editor": {
@@ -336,6 +336,14 @@
       "collar_diam": "Outer diameter of the central mounting hub.",
       "collar_height": "Extra height of the hub boss above the hand body.",
       "clearance": "Extra 3D-printing tolerance added to shaft holes."
+    },
+    "changelog": {
+      "open": "Click to view release notes and recent updates."
     }
+  },
+  "changelog": {
+    "title": "What's New",
+    "close": "Close",
+    "upcoming": "Upcoming"
   }
 }

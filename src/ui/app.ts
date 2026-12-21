@@ -1,7 +1,8 @@
 import pkg from '../../package.json';
+import changelog from '../changelog.json';
 import { export3mfBlob, exportStlZipBlob } from '../geometry/exporter';
-import { applyHandPreset, compileMathExpr, computeHandPhysics } from '../geometry/handsEngine';
-import { availableLanguages, onLanguageChange, setLanguage, tr } from '../i18n/translator';
+import { applyHandPreset, compileMathExpr, computeHandPhysics, presetToFormulas } from '../geometry/handsEngine';
+import { availableLanguages, getLanguage, onLanguageChange, setLanguage, tr } from '../i18n/translator';
 import { DEFAULT_FILAMENT_COLORS, HandKind, HandShaftType, HandStylePreset, MovementTorqueType, PRINTER_BEDS, shouldSplitPlate } from '../models/config';
 import { AppStore } from '../state/store';
 import { availableThemes, getThemeKey, onThemeChange, setTheme } from '../theme/themeManager';
@@ -377,9 +378,68 @@ export function mountApp(rootEl: HTMLElement): void {
   const statusMsg = document.createElement('span');
   statusMsg.className = 'status-msg';
   statusMsg.textContent = tr('editor.ready');
-  const statusVer = document.createElement('span');
+  const statusVer = document.createElement('button');
+  statusVer.type = 'button';
   statusVer.className = 'status-version';
   statusVer.textContent = `v${pkg.version}`;
+  statusVer.addEventListener('mouseenter', () => setStatusTip(tr('tips.changelog.open')));
+  statusVer.addEventListener('mouseleave', () => setStatusTip(tr('editor.ready')));
+  const openChangelog = () => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'changelog-backdrop';
+    const modal = document.createElement('div');
+    modal.className = 'changelog-modal';
+    const header = document.createElement('div');
+    header.className = 'changelog-header';
+    const title = document.createElement('span');
+    title.textContent = `${tr('changelog.title')} — v${pkg.version}`;
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'btn';
+    closeBtn.textContent = tr('changelog.close');
+    const close = () => {
+      document.removeEventListener('keydown', onKey);
+      backdrop.remove();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    closeBtn.addEventListener('click', close);
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop) close();
+    });
+    document.addEventListener('keydown', onKey);
+    header.append(title, closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'changelog-body';
+    const lang = getLanguage() === 'it' ? 'it' : 'en';
+    changelog.forEach((entry) => {
+      const sec = document.createElement('div');
+      sec.className = 'changelog-entry';
+      const h = document.createElement('h4');
+      h.textContent = entry.version === 'Upcoming' ? tr('changelog.upcoming') : entry.version;
+      if (entry.date) {
+        const d = document.createElement('span');
+        d.className = 'changelog-date';
+        d.textContent = entry.date;
+        h.appendChild(d);
+      }
+      const ul = document.createElement('ul');
+      const items = entry.notes[lang] ?? entry.notes.en;
+      items.forEach((line) => {
+        const li = document.createElement('li');
+        li.textContent = line;
+        ul.appendChild(li);
+      });
+      sec.append(h, ul);
+      body.appendChild(sec);
+    });
+
+    modal.append(header, body);
+    backdrop.appendChild(modal);
+    document.body.appendChild(backdrop);
+  };
+  statusVer.addEventListener('click', openChangelog);
   statusBar.append(statusMsg, statusVer);
   shell.appendChild(statusBar);
   store.onStatus((msg) => {
@@ -661,10 +721,11 @@ export function mountApp(rootEl: HTMLElement): void {
 
   const inspector = document.createElement('div');
   inspector.className = 'inspector-col';
-  inspector.style.width = '360px';
+  inspector.style.width = 'clamp(320px, 33vw, 560px)';
   inspector.style.flexShrink = '0';
   const editorSplitter = makeSplitter((dx) => {
-    const next = Math.max(260, Math.min(640, inspector.getBoundingClientRect().width - dx));
+    const maxW = Math.max(640, Math.round(window.innerWidth * 0.55));
+    const next = Math.max(260, Math.min(maxW, inspector.getBoundingClientRect().width - dx));
     inspector.style.width = `${Math.round(next)}px`;
   });
   editorLayout.append(editorSplitter, inspector);
@@ -709,6 +770,43 @@ export function mountApp(rootEl: HTMLElement): void {
     tabPanes.set(t.id, pane);
   });
 
+  // Shared checkable sub-tab bar (used by both Numbers/Ticks and Hour/Minute/Second)
+  function makeCheckableSubTabBar<T extends string>(
+    items: Array<{ id: T; label: string; checked: boolean; onToggle?: (checked: boolean) => void }>,
+    activeId: T,
+    onSelect: (id: T) => void
+  ) {
+    const el = document.createElement('div');
+    el.className = 'sub-tab-bar';
+    const buttons = new Map<T, HTMLButtonElement>();
+    const checkboxes = new Map<T, HTMLInputElement>();
+    const labels = new Map<T, HTMLSpanElement>();
+    items.forEach((item) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sub-tab-btn' + (item.id === activeId ? ' active' : '');
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = item.checked;
+      cb.addEventListener('click', (ev) => ev.stopPropagation());
+      if (item.onToggle) {
+        cb.addEventListener('change', () => item.onToggle!(cb.checked));
+      }
+      const sp = document.createElement('span');
+      sp.textContent = item.label;
+      btn.append(cb, sp);
+      btn.addEventListener('click', () => onSelect(item.id));
+      buttons.set(item.id, btn);
+      checkboxes.set(item.id, cb);
+      labels.set(item.id, sp);
+      el.appendChild(btn);
+    });
+    const setActive = (id: T) => {
+      buttons.forEach((b, k) => b.classList.toggle('active', k === id));
+    };
+    return { el, buttons, checkboxes, labels, setActive };
+  }
+
   // Hands / Lancette Tab
   const handsPane = tabPanes.get('hands')!;
   let activeHandKind: HandKind = 'minute';
@@ -719,51 +817,36 @@ export function mountApp(rootEl: HTMLElement): void {
     store.requestRebuild();
   };
 
+  const handSubTabs = makeCheckableSubTabBar<HandKind>(
+    (['hour', 'minute', 'second'] as HandKind[]).map((k) => ({
+      id: k,
+      label: tr(`hands.${k}`),
+      checked: store.config.hands[k].visible,
+      onToggle: (checked) => {
+        commitHands(() => {
+          store.config.hands[k].visible = checked;
+        });
+        refreshHandsUI();
+      },
+    })),
+    activeHandKind,
+    (k) => {
+      activeHandKind = k;
+      refreshHandsUI();
+    }
+  );
+  handSubTabs.el.style.marginBottom = '10px';
+  const kindBtns = handSubTabs.buttons;
+  const kindCbs = handSubTabs.checkboxes;
+  const kindSpans = handSubTabs.labels;
+  handsPane.appendChild(handSubTabs.el);
+
   const handsCard = document.createElement('div');
   handsCard.className = 'card';
   handsPane.appendChild(handsCard);
 
   const handsKindTitle = document.createElement('h4');
-  handsKindTitle.style.margin = '0 0 8px 0';
-  handsCard.appendChild(handsKindTitle);
-
-  const kindRow = document.createElement('div');
-  kindRow.className = 'subtab-bar';
-  kindRow.style.display = 'flex';
-  kindRow.style.gap = '6px';
-  kindRow.style.marginBottom = '10px';
-  const kindBtns = new Map<HandKind, HTMLButtonElement>();
-  const kindCbs = new Map<HandKind, HTMLInputElement>();
-  const kindSpans = new Map<HandKind, HTMLSpanElement>();
-  (['hour', 'minute', 'second'] as HandKind[]).forEach((k) => {
-    const b = document.createElement('button');
-    b.className = 'subtab-btn btn';
-    b.style.flex = '1';
-    b.style.display = 'inline-flex';
-    b.style.alignItems = 'center';
-    b.style.justifyContent = 'center';
-    b.style.gap = '6px';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.addEventListener('click', (ev) => ev.stopPropagation());
-    cb.addEventListener('change', () => {
-      commitHands(() => {
-        store.config.hands[k].visible = cb.checked;
-      });
-      refreshHandsUI();
-    });
-    const sp = document.createElement('span');
-    b.append(cb, sp);
-    b.addEventListener('click', () => {
-      activeHandKind = k;
-      refreshHandsUI();
-    });
-    kindBtns.set(k, b);
-    kindCbs.set(k, cb);
-    kindSpans.set(k, sp);
-    kindRow.appendChild(b);
-  });
-  handsCard.appendChild(kindRow);
+  handsKindTitle.style.display = 'none';
 
   const handPresetRow = document.createElement('div');
   handPresetRow.className = 'row';
@@ -776,13 +859,13 @@ export function mountApp(rootEl: HTMLElement): void {
     'swell_taper',
     'tip_circle',
     'baton',
-    'custom_formula',
   ];
   handPresetKeys.forEach((p) => {
     const opt = document.createElement('option');
     opt.value = p;
     handPresetSel.appendChild(opt);
   });
+  handPresetSel.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
   handPresetSel.addEventListener('change', () => {
     commitHands(() => {
       applyHandPreset(store.config.hands[activeHandKind], handPresetSel.value as HandStylePreset);
@@ -798,7 +881,11 @@ export function mountApp(rootEl: HTMLElement): void {
     commitHands(() => {
       const hc = store.config.hands[activeHandKind];
       hc.advanced_mode = !hc.advanced_mode;
-      if (hc.advanced_mode) hc.preset = 'custom_formula';
+      if (hc.advanced_mode) {
+        const f = presetToFormulas(hc);
+        hc.formula_centerline = f.centerline;
+        hc.formula_width = f.width;
+      }
     });
     refreshHandsUI();
   });
@@ -1133,22 +1220,27 @@ export function mountApp(rootEl: HTMLElement): void {
     const at = store.config.hands.attachment;
     handsKindTitle.textContent = tr('hands.grp_select');
     (['hour', 'minute', 'second'] as HandKind[]).forEach((k) => {
-      const b = kindBtns.get(k)!;
       kindSpans.get(k)!.textContent = tr(`hands.${k}`);
       kindCbs.get(k)!.checked = store.config.hands[k].visible;
-      b.classList.toggle('btn-primary', k === activeHandKind);
     });
+    handSubTabs.setActive(activeHandKind);
+    void kindBtns;
     handPresetLbl.textContent = tr('hands.preset');
     Array.from(handPresetSel.options).forEach((o) => {
       o.textContent = tr(`hands.preset_${o.value}`);
     });
-    handPresetSel.value = hc.preset;
+    handPresetSel.value = hc.preset === 'custom_formula' ? 'classic' : hc.preset;
+    handPresetSel.style.display = hc.advanced_mode ? 'none' : '';
+    handFormulaBtn.classList.toggle('active', hc.advanced_mode);
     handColorLbl.textContent = tr('editor.color1');
     handColorPicker.sync();
 
     handDimsTitle.textContent = tr('hands.grp_dims');
     handStyleTitle.textContent = tr('hands.grp_style');
+    handStyleCard.style.display = hc.advanced_mode ? 'none' : '';
     handFormulaTitle.textContent = tr('hands.grp_formula');
+    handFormulaCard.style.display = hc.advanced_mode ? '' : 'none';
+    advWrap.style.display = 'none';
     advLbl.textContent = tr('hands.advanced_mode');
     advCb.checked = hc.advanced_mode;
     fyLbl.textContent = tr('hands.formula_y');
@@ -1545,30 +1637,23 @@ export function mountApp(rootEl: HTMLElement): void {
   frozenHeader.appendChild(dialRow);
   numPane.appendChild(frozenHeader);
 
-  const subTabBar = document.createElement('div');
-  subTabBar.className = 'sub-tab-bar';
-  const subTabNum = document.createElement('button');
-  subTabNum.className = 'sub-tab-btn active';
-  const subTabTick = document.createElement('button');
-  subTabTick.className = 'sub-tab-btn';
-
-  const numVisChk = document.createElement('input');
-  numVisChk.type = 'checkbox';
-  numVisChk.checked = store.config.numbers[store.selectedHour].visible;
-  numVisChk.addEventListener('click', (e) => e.stopPropagation());
-  const numVisLbl = document.createElement('span');
-  numVisLbl.textContent = 'Number';
-  subTabNum.append(numVisChk, numVisLbl);
-
-  const tickVisChk = document.createElement('input');
-  tickVisChk.type = 'checkbox';
-  tickVisChk.checked = store.config.ticks[store.selectedHour].visible;
-  tickVisChk.addEventListener('click', (e) => e.stopPropagation());
-  const tickVisLbl = document.createElement('span');
-  tickVisLbl.textContent = 'Tick';
-  subTabTick.append(tickVisChk, tickVisLbl);
-
-  subTabBar.append(subTabNum, subTabTick);
+  const numSubTabs = makeCheckableSubTabBar<'num' | 'tick'>(
+    [
+      { id: 'num', label: 'Number', checked: store.config.numbers[store.selectedHour].visible },
+      { id: 'tick', label: 'Tick', checked: store.config.ticks[store.selectedHour].visible },
+    ],
+    'num',
+    (which) => switchSubTab(which)
+  );
+  const subTabBar = numSubTabs.el;
+  const subTabNum = numSubTabs.buttons.get('num')!;
+  const subTabTick = numSubTabs.buttons.get('tick')!;
+  const numVisChk = numSubTabs.checkboxes.get('num')!;
+  const numVisLbl = numSubTabs.labels.get('num')!;
+  const tickVisChk = numSubTabs.checkboxes.get('tick')!;
+  const tickVisLbl = numSubTabs.labels.get('tick')!;
+  void subTabNum;
+  void subTabTick;
   numPane.appendChild(subTabBar);
 
   const numScroll = document.createElement('div');
@@ -1837,16 +1922,13 @@ export function mountApp(rootEl: HTMLElement): void {
   let activeSubTab: 'num' | 'tick' = 'num';
   const switchSubTab = (which: 'num' | 'tick', syncStore = true) => {
     activeSubTab = which;
-    subTabNum.classList.toggle('active', which === 'num');
-    subTabTick.classList.toggle('active', which === 'tick');
+    numSubTabs.setActive(which);
     numCard.style.display = which === 'num' ? 'block' : 'none';
     tickCard.style.display = which === 'tick' ? 'block' : 'none';
     if (syncStore) {
       store.setActiveFocus(which === 'num' ? 'number' : 'tick');
     }
   };
-  subTabNum.addEventListener('click', () => switchSubTab('num'));
-  subTabTick.addEventListener('click', () => switchSubTab('tick'));
   store.onFocusChange((mode) => switchSubTab(mode === 'number' ? 'num' : 'tick', false));
   void activeSubTab;
 
@@ -2029,63 +2111,179 @@ export function mountApp(rootEl: HTMLElement): void {
     }
   };
 
+  const ROMAN_MINI: Record<number, string> = {
+    1: 'I', 2: 'II', 3: 'III', 4: 'IV', 5: 'V', 6: 'VI',
+    7: 'VII', 8: 'VIII', 9: 'IX', 10: 'X', 11: 'XI', 12: 'XII',
+  };
+
   const renderClockMiniSvg = (rawCfg: Record<string, any>): SVGSVGElement => {
     const svgNS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(svgNS, 'svg');
     svg.setAttribute('viewBox', '-110 -110 220 220');
-    svg.setAttribute('width', '96');
-    svg.setAttribute('height', '96');
+    svg.setAttribute('width', '120');
+    svg.setAttribute('height', '120');
     svg.style.display = 'block';
     svg.style.margin = '0 auto 8px auto';
 
-    const qColor = String(rawCfg?.quadrant_color || '#EDEBE4');
-    const plate = document.createElementNS(svgNS, 'circle');
-    plate.setAttribute('cx', '0');
-    plate.setAttribute('cy', '0');
-    plate.setAttribute('r', '96');
-    plate.setAttribute('fill', qColor);
-    plate.setAttribute('stroke', 'rgba(0,0,0,0.2)');
-    plate.setAttribute('stroke-width', '3');
-    svg.appendChild(plate);
-
-    const nums = rawCfg?.numbers || rawCfg;
     const diam = Number(rawCfg?.plate?.diameter_mm || 340);
-    const scale = 86 / Math.max(100, diam * 0.5);
+    const rPlate = Math.max(50, diam * 0.5);
+    const nums = rawCfg?.numbers || rawCfg;
+    const ticks = rawCfg?.ticks || {};
+
+    // Fit both the plate and any overhanging numbers cleanly into viewBox
+    let maxExtent = rPlate;
+    for (let h = 1; h <= 12; h++) {
+      const nc = nums?.[String(h)];
+      if (!nc || nc.visible === false) continue;
+      const th = ((90 - h * 30) * Math.PI) / 180;
+      const nx = typeof nc.x === 'number' ? nc.x : rPlate * 0.78 * Math.cos(th);
+      const ny = typeof nc.y === 'number' ? nc.y : rPlate * 0.78 * Math.sin(th);
+      const nh = Number(nc.height_mm || 40) * Number(nc.scale_y || 1);
+      maxExtent = Math.max(maxExtent, Math.abs(nx) + nh * 0.55, Math.abs(ny) + nh * 0.55);
+    }
+    const scale = 96 / maxExtent;
+
+    const qColor = String(rawCfg?.quadrant_color || '#EDEBE4');
+    const shape = String(rawCfg?.plate?.shape || 'round');
+    const rp = rPlate * scale;
+    const makePlatePath = (): string => {
+      const pts: string[] = [];
+      const steps = shape === 'hexagon' ? 6 : shape === 'octagon' ? 8 : 72;
+      const lobes = Math.max(4, Number(rawCfg?.plate?.scallop_lobes || 12));
+      for (let i = 0; i < steps; i++) {
+        const a = (i / steps) * Math.PI * 2 - Math.PI / 2;
+        let rr = rp;
+        if (shape === 'scalloped') {
+          rr = rp * (1 + 0.055 * Math.cos(lobes * a));
+        } else if (shape === 'star') {
+          rr = rp * (i % 2 === 0 ? 1.0 : 0.86);
+        } else if (shape === 'squircle') {
+          const c = Math.cos(a);
+          const s = Math.sin(a);
+          const n = 4;
+          rr = rp / Math.pow(Math.pow(Math.abs(c), n) + Math.pow(Math.abs(s), n), 1 / n);
+        }
+        pts.push(`${i === 0 ? 'M' : 'L'}${(rr * Math.cos(a)).toFixed(1)},${(rr * Math.sin(a)).toFixed(1)}`);
+      }
+      return pts.join(' ') + ' Z';
+    };
+
+    const plateEl = document.createElementNS(svgNS, shape === 'round' ? 'circle' : 'path');
+    if (shape === 'round') {
+      plateEl.setAttribute('cx', '0');
+      plateEl.setAttribute('cy', '0');
+      plateEl.setAttribute('r', rp.toFixed(1));
+    } else {
+      plateEl.setAttribute('d', makePlatePath());
+    }
+    plateEl.setAttribute('fill', qColor);
+    plateEl.setAttribute('stroke', 'rgba(0,0,0,0.22)');
+    plateEl.setAttribute('stroke-width', '1.8');
+    svg.appendChild(plateEl);
+
+    // Ticks
+    for (let h = 1; h <= 12; h++) {
+      const tc = ticks?.[String(h)];
+      if (!tc || !tc.visible) continue;
+      const thDeg = 90 - h * 30 + Number(tc.angle_offset_deg || 0);
+      const th = (thDeg * Math.PI) / 180;
+      const rOut = Number(tc.r_outer || rPlate * 0.92) * scale;
+      const len = Number(tc.length || 18) * scale;
+      const w = Math.max(1.2, Number(tc.width || 4) * scale);
+      const color = String(tc.color_hex || '#1A1A1A');
+      if (tc.shape === 'circle') {
+        const c = document.createElementNS(svgNS, 'circle');
+        const rm = rOut - len * 0.5;
+        c.setAttribute('cx', (rm * Math.cos(th)).toFixed(1));
+        c.setAttribute('cy', (-rm * Math.sin(th)).toFixed(1));
+        c.setAttribute('r', Math.max(1.5, w * 0.5).toFixed(1));
+        c.setAttribute('fill', color);
+        svg.appendChild(c);
+      } else {
+        const rIn = Math.max(2, rOut - len);
+        const line = document.createElementNS(svgNS, 'line');
+        line.setAttribute('x1', (rIn * Math.cos(th)).toFixed(1));
+        line.setAttribute('y1', (-rIn * Math.sin(th)).toFixed(1));
+        line.setAttribute('x2', (rOut * Math.cos(th)).toFixed(1));
+        line.setAttribute('y2', (-rOut * Math.sin(th)).toFixed(1));
+        line.setAttribute('stroke', color);
+        line.setAttribute('stroke-width', w.toFixed(1));
+        if (tc.shape === 'rounded') line.setAttribute('stroke-linecap', 'round');
+        svg.appendChild(line);
+      }
+    }
+
+    // Numbers
     for (let h = 1; h <= 12; h++) {
       const nc = nums?.[String(h)];
       if (nc && nc.visible === false) continue;
       const th = ((90 - h * 30) * Math.PI) / 180;
-      const x = nc && typeof nc.x === 'number' ? nc.x * scale : 72 * Math.cos(th);
-      const y = nc && typeof nc.y === 'number' ? -nc.y * scale : -72 * Math.sin(th);
+      const x = nc && typeof nc.x === 'number' ? nc.x * scale : rPlate * 0.78 * scale * Math.cos(th);
+      const y = nc && typeof nc.y === 'number' ? -nc.y * scale : -rPlate * 0.78 * scale * Math.sin(th);
+      const heightPx = Math.max(6, Number(nc?.height_mm || 40) * scale * 1.32);
+      const sx = Number(nc?.scale_x ?? 1);
+      const sy = Number(nc?.scale_y ?? 1);
+      const ang = -Number(nc?.angle_deg ?? 0);
+      const fname = String(nc?.font_name || '').toLowerCase();
+      const family = fname.includes('mono')
+        ? 'monospace'
+        : fname.includes('sans')
+          ? 'sans-serif'
+          : 'serif';
+      const weight = fname.includes('bold') ? '700' : '400';
+      const style = fname.includes('italic') || fname.includes('oblique') ? 'italic' : 'normal';
       const txt = document.createElementNS(svgNS, 'text');
-      txt.setAttribute('x', x.toFixed(1));
-      txt.setAttribute('y', (y + 5).toFixed(1));
+      txt.setAttribute('x', '0');
+      txt.setAttribute('y', '0');
       txt.setAttribute('text-anchor', 'middle');
-      txt.setAttribute('font-size', h % 3 === 0 ? '16' : '12');
-      txt.setAttribute('font-weight', '700');
+      txt.setAttribute('dominant-baseline', 'central');
+      txt.setAttribute('font-size', heightPx.toFixed(1));
+      txt.setAttribute('font-family', family);
+      txt.setAttribute('font-weight', weight);
+      txt.setAttribute('font-style', style);
       txt.setAttribute('fill', String(nc?.color_hex || '#1A1A1A'));
-      txt.textContent = String(h);
+      if (String(nc?.color_hex || '').toLowerCase() === qColor.toLowerCase()) {
+        txt.setAttribute('stroke', 'rgba(0,0,0,0.22)');
+        txt.setAttribute('stroke-width', '0.6');
+      }
+      txt.setAttribute('transform', `translate(${x.toFixed(1)},${y.toFixed(1)}) rotate(${ang.toFixed(1)}) scale(${sx.toFixed(2)},${sy.toFixed(2)})`);
+      const useRoman = Boolean(nc?.roman_numeral || rawCfg?.roman_numerals);
+      txt.textContent = useRoman ? (ROMAN_MINI[h] || String(h)) : String(h);
       svg.appendChild(txt);
     }
 
-    const handColor = String(rawCfg?.hands?.hour?.color_hex || '#1A1A1A');
-    const addHand = (angleDeg: number, len: number, w: number) => {
+    // Hands
+    const pHour = Number(rawCfg?.hands?.preview_hour ?? 10);
+    const pMin = Number(rawCfg?.hands?.preview_minute ?? 10);
+    const pSec = Number(rawCfg?.hands?.preview_second ?? 30);
+    const addHand = (angleDeg: number, lenMm: number, wPx: number, color: string) => {
       const rad = (angleDeg * Math.PI) / 180;
+      const len = lenMm * scale;
       const line = document.createElementNS(svgNS, 'line');
       line.setAttribute('x1', '0');
       line.setAttribute('y1', '0');
       line.setAttribute('x2', (len * Math.cos(rad)).toFixed(1));
       line.setAttribute('y2', (-len * Math.sin(rad)).toFixed(1));
-      line.setAttribute('stroke', handColor);
-      line.setAttribute('stroke-width', String(w));
+      line.setAttribute('stroke', color);
+      line.setAttribute('stroke-width', wPx.toFixed(1));
       line.setAttribute('stroke-linecap', 'round');
       svg.appendChild(line);
     };
-    addHand(150, 44, 5);
-    addHand(30, 64, 3.5);
+    const hCfg = rawCfg?.hands?.hour;
+    const mCfg = rawCfg?.hands?.minute;
+    const sCfg = rawCfg?.hands?.second;
+    if (!hCfg || hCfg.visible !== false) {
+      addHand(90 - ((pHour % 12) + pMin / 60) * 30, Number(hCfg?.length_mm || 85), 3.4, String(hCfg?.color_hex || '#1A1A1A'));
+    }
+    if (!mCfg || mCfg.visible !== false) {
+      addHand(90 - (pMin + pSec / 60) * 6, Number(mCfg?.length_mm || 125), 2.4, String(mCfg?.color_hex || '#1A1A1A'));
+    }
+    if (sCfg?.visible) {
+      addHand(90 - pSec * 6, Number(sCfg?.length_mm || 130), 1.2, String(sCfg?.color_hex || '#C85A32'));
+    }
     const pin = document.createElementNS(svgNS, 'circle');
-    pin.setAttribute('r', '5');
-    pin.setAttribute('fill', handColor);
+    pin.setAttribute('r', '3.2');
+    pin.setAttribute('fill', String(hCfg?.color_hex || '#1A1A1A'));
     svg.appendChild(pin);
     return svg;
   };
@@ -2224,7 +2422,7 @@ export function mountApp(rootEl: HTMLElement): void {
         if (cached) {
           previewSlot.appendChild(renderClockMiniSvg(cached));
         } else {
-          fetch(`./presets/${name}`)
+          fetch(`./samples/${name}`)
             .then((r) => r.json())
             .then((raw) => {
               presetCache.set(name, raw);
@@ -2236,13 +2434,13 @@ export function mountApp(rootEl: HTMLElement): void {
         const title = document.createElement('div');
         title.style.fontWeight = '600';
         title.style.marginBottom = '8px';
-        title.textContent = name.replace('.json', '').replace(/_/g, ' ');
+        title.textContent = name.replace(/^\d+_/, '').replace('.json', '').replace(/_/g, ' ');
         const btn = document.createElement('button');
         btn.className = 'btn btn-primary';
         btn.style.width = '100%';
         btn.textContent = tr('home.load_preset');
         btn.addEventListener('click', async () => {
-          const raw = presetCache.get(name) ?? (await (await fetch(`./presets/${name}`)).json());
+          const raw = presetCache.get(name) ?? (await (await fetch(`./samples/${name}`)).json());
           store.loadRaw(raw, true);
           store.emitStatus(tr('home.preset_loaded', { name }));
           switchScreen('editor');
@@ -2252,7 +2450,7 @@ export function mountApp(rootEl: HTMLElement): void {
       });
   };
   searchInput.addEventListener('input', renderPresets);
-  fetch('./presets/index.json')
+  fetch('./samples/index.json')
     .then((r) => r.json())
     .then((list: string[]) => {
       presetNames = list;

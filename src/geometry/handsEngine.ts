@@ -212,6 +212,49 @@ export function compileMathExpr(expr: string): { fn?: ExprNode; error?: string }
   }
 }
 
+export function presetToFormulas(hand: SingleHandConfig): { centerline: string; width: string } {
+  const baseW = Number(Math.max(1.2, hand.base_width_mm).toFixed(2));
+  const tipW = Number(Math.max(0.8, hand.tip_width_mm).toFixed(2));
+  const taperW = `${baseW} + (${tipW} - ${baseW}) * t`;
+
+  switch (hand.preset) {
+    case 'baton':
+      return { centerline: '0', width: `${baseW}` };
+    case 'wiggly_straight': {
+      const fadeEnd = Number(clampVal(hand.wave_end_t, 0.2, 0.95).toFixed(2));
+      const fadeStart = Number(Math.max(0, fadeEnd - 0.15).toFixed(2));
+      const freq2 = Number((hand.wave_frequency * 2).toFixed(2));
+      const amp = Number(hand.wave_amplitude_mm.toFixed(2));
+      return {
+        centerline: `sin(t * pi * ${freq2}) * ${amp} * (1 - smoothstep(${fadeStart}, ${fadeEnd}, t))`,
+        width: taperW,
+      };
+    }
+    case 'spiral': {
+      const turns = Number(Math.max(0.25, hand.spiral_turns).toFixed(2));
+      const L = Math.max(15, hand.length_mm);
+      const maxR = Number(Math.min(L * 0.22, 24).toFixed(2));
+      const w0 = Number((baseW * 0.75).toFixed(2));
+      return {
+        centerline: `(1 - step(0.55, t)) * sin((t / 0.55) * pi) * ${maxR} * sin((t / 0.55) * ${turns} * 2 * pi)`,
+        width: `(1 - step(0.55, t)) * (${w0} + (${tipW} - ${w0}) * (t / 0.55) * 0.5) + step(0.55, t) * (${taperW})`,
+      };
+    }
+    case 'swell_taper': {
+      const sp = Number(clampVal(hand.swell_pos, 0.15, 0.85).toFixed(2));
+      const amt = Number(Math.max(0, hand.swell_amount).toFixed(2));
+      return {
+        centerline: '0',
+        width: `max(0.8, (${taperW}) + exp(-pow((t - ${sp}) / 0.18, 2)) * ${amt})`,
+      };
+    }
+    case 'classic':
+    case 'tip_circle':
+    default:
+      return { centerline: '0', width: taperW };
+  }
+}
+
 export function applyHandPreset(hand: SingleHandConfig, preset: HandStylePreset): void {
   hand.preset = preset;
   if (preset === 'custom_formula') {

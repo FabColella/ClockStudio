@@ -37,23 +37,23 @@
     "redo_tip": "Ripeti (Ctrl+Y)"
   },
   "home": {
-    "title": "Clock Studio — Progetti & Preset",
+    "title": "Clock Studio — Progetti & Esempi",
     "new_project": "Nuovo Progetto",
     "open_json": "Apri JSON...",
     "save_json": "Salva JSON...",
-    "search_placeholder": "Cerca preset (es. bauhaus, nordico, ellisse, titanio...)",
+    "search_placeholder": "Cerca esempi (es. modern, bauhaus, nordic, roman...)",
     "load_preset": "Carica nell'Editor",
     "my_clocks": "I Miei Orologi Salvati",
     "save_to_library": "Salva Corrente",
     "delete": "Elimina",
     "no_saved": "Nessun orologio salvato. Salva il progetto corrente o apri un file JSON.",
-    "presets_title": "Preset Predefiniti",
-    "preset_loaded": "Preset caricato: {name}",
+    "presets_title": "Esempi",
+    "preset_loaded": "Esempio caricato: {name}",
     "new_initialized": "Nuovo progetto inizializzato",
     "saved": "Salvato: {path}",
     "open_dialog_title": "Apri configurazione JSON",
     "save_dialog_title": "Salva configurazione JSON",
-    "preset_error_title": "Errore Preset",
+    "preset_error_title": "Errore Esempio",
     "save_error_title": "Errore Salvataggio"
   },
   "editor": {
@@ -336,6 +336,14 @@
       "collar_diam": "Diametro esterno del mozzo centrale di fissaggio.",
       "collar_height": "Altezza extra del mozzo sopra il corpo della lancetta.",
       "clearance": "Tolleranza extra di stampa 3D applicata ai fori."
+    },
+    "changelog": {
+      "open": "Clicca per vedere le novità e gli ultimi aggiornamenti."
     }
+  },
+  "changelog": {
+    "title": "Novità",
+    "close": "Chiudi",
+    "upcoming": "In arrivo"
   }
 }
