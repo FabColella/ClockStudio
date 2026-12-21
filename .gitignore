@@ -1,0 +1,21 @@
+# Archived files
+\[OLD\]/
+.venv/
+
+# Node / Vite
+node_modules/
+dist/
+.vite/
+
+# Exported 3D files & local config
+*.stl
+*.3mf
+*.zip
+clock_studio_config.json
+
+# IDE / OS
+.vscode/
+.idea/
+.agents/
+.DS_Store
+Thumbs.db
