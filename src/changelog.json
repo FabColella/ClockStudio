@@ -4,28 +4,16 @@
     "date": "",
     "notes": {
       "en": [
-        "Replaced presets with 12 redesigned Samples, including Modern Clock",
-        "Improved Home sample previews to match plate shapes, ticks, numbers, and hands",
+        "Replaced presets with 12 redesigned Samples, including Modern Clock, with accurate previews",
         "Added a clickable version changelog in the bottom-right status bar",
-        "Reorganized Hands tab into Hour/Minute/Second subtabs with auto-filled formula mode",
-        "Unified checkable subtabs across Numbers and Hands and widened sidebar to ~1/3 screen",
-        "Split Hand presets into independent Centerline and Width formula toggles with Tip Circle",
-        "Placed hand preset modifiers directly under Centerline, Width, and Tip Circle controls",
-        "Unified formula comboboxes across Plate and Hands, fixed curve preset and error clearing",
-        "Allowed typing values beyond slider limits in all numeric input boxes",
-        "Converted Tip Circle toggle into a preset selector (ring/disc on hand or counterweight)"
+        "Redesigned Hands tab with Hour/Minute/Second subtabs, formula toggles, and Circle presets",
+        "Allowed typing values beyond slider limits in all numeric input boxes"
       ],
       "it": [
-        "Sostituiti i preset con 12 nuovi Esempi, incluso Modern Clock",
-        "Migliorate le anteprime Home con forme del piatto, tacchette, numeri e lancette",
+        "Sostituiti i preset con 12 nuovi Esempi, incluso Modern Clock, con anteprime accurate",
         "Aggiunto il changelog cliccando sulla versione in basso a destra",
-        "Riorganizzata la scheda Lancette in sottoschede Ore/Minuti/Secondi con formule precompilate",
-        "Uniformate le sottoschede in Numeri e Lancette e allargata la barra laterale a ~1/3 schermo",
-        "Separati i preset Lancette in Linea centrale e Larghezza con formule f(x) e Cerchio in punta",
-        "Posizionati i modificatori sotto Linea centrale, Larghezza e Cerchio in punta",
-        "Unificati i selettori con formula f(x) in Piatto e Lancette e corretto il preset curvo",
-        "Consentito inserire valori oltre i limiti dello slider in tutti i campi numerici",
-        "Convertito Cerchio in punta in un selettore preset (anello/disco su lancetta o contrappeso)"
+        "Riprogettate le Lancette con sottoschede, formule f(x) e preset Cerchio/Contrappeso",
+        "Consentito inserire valori oltre i limiti dello slider nei campi numerici"
       ]
     }
   },
