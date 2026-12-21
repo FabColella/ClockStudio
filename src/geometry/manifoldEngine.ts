@@ -839,7 +839,8 @@ export async function computeAssembly(
           }
         } else if (mode === 'none') {
           if (numZ1 > qb.min[2] && numZ0 < qb.max[2]) {
-            nm = nm.subtract(quadMfs[qi]);
+            nm = nm.subtract(quadMfs[qi].translate([0, 0, -clearance]));
+            nm = nm.subtract(quadMfs[qi].translate([0, 0, clearance]));
           }
         } else {
           // 'auto': split overlapping Z interval in half so both parts stay as thick as possible
@@ -858,7 +859,7 @@ export async function computeAssembly(
               );
             if (fromFront) {
               if (numZ0 < zMid) {
-                nm = nm.subtract(clipQuadZ(qb.min[2] - 2, zMid));
+                nm = nm.subtract(clipQuadZ(qb.min[2] - 2, zMid + clearance));
               }
               const cutZ0 = zMid - clearance;
               const cutZ1 = qb.max[2] + 2;
@@ -867,7 +868,7 @@ export async function computeAssembly(
               }
             } else {
               if (numZ1 > zMid) {
-                nm = nm.subtract(clipQuadZ(zMid, qb.max[2] + 2));
+                nm = nm.subtract(clipQuadZ(zMid - clearance, qb.max[2] + 2));
               }
               const cutZ0 = qb.min[2] - 2;
               const cutZ1 = zMid + clearance;
