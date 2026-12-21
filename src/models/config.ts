@@ -102,6 +102,8 @@ export interface ThinWallConfig {
 
 export type HandKind = 'hour' | 'minute' | 'second';
 export type HandShaftType = 'euroshaft' | 'round';
+export type HandCenterlinePreset = 'straight' | 'wiggly_straight' | 'spiral';
+export type HandWidthPreset = 'taper' | 'baton' | 'swell_taper';
 export type HandStylePreset =
   | 'classic'
   | 'wiggly_straight'
@@ -147,6 +149,11 @@ export interface SingleHandConfig {
   advanced_mode: boolean;
   formula_centerline: string;
   formula_width: string;
+  centerline_preset?: HandCenterlinePreset;
+  width_preset?: HandWidthPreset;
+  centerline_formula_enabled?: boolean;
+  width_formula_enabled?: boolean;
+  tip_circle_enabled?: boolean;
 }
 
 export interface HandsConfig {
@@ -293,8 +300,13 @@ export function defaultHandsConfig(): HandsConfig {
       tip_circle_hole_mm: 7.0,
       tip_circle_pos: 0.82,
       advanced_mode: false,
-      formula_centerline: 'sin(t * pi * 4) * 5 * (1 - smoothstep(0.55, 0.85, t))',
-      formula_width: '8 * (1 - 0.65 * t)',
+      formula_centerline: '0',
+      formula_width: '9 + (3 - 9) * t',
+      centerline_preset: 'straight',
+      width_preset: 'taper',
+      centerline_formula_enabled: false,
+      width_formula_enabled: false,
+      tip_circle_enabled: false,
     },
     minute: {
       visible: true,
@@ -315,8 +327,13 @@ export function defaultHandsConfig(): HandsConfig {
       tip_circle_hole_mm: 6.0,
       tip_circle_pos: 0.85,
       advanced_mode: false,
-      formula_centerline: 'sin(t * pi * 5) * 6 * (1 - smoothstep(0.55, 0.85, t))',
-      formula_width: '7 * (1 - 0.68 * t)',
+      formula_centerline: 'sin(t * pi * 5) * 6 * (1 - smoothstep(0.5, 0.65, t))',
+      formula_width: '7 + (2.2 - 7) * t',
+      centerline_preset: 'wiggly_straight',
+      width_preset: 'taper',
+      centerline_formula_enabled: false,
+      width_formula_enabled: false,
+      tip_circle_enabled: false,
     },
     second: {
       visible: false,
@@ -338,7 +355,12 @@ export function defaultHandsConfig(): HandsConfig {
       tip_circle_pos: 0.82,
       advanced_mode: false,
       formula_centerline: '0',
-      formula_width: '3 * (1 - 0.55 * t)',
+      formula_width: '3 + (1.4 - 3) * t',
+      centerline_preset: 'straight',
+      width_preset: 'taper',
+      centerline_formula_enabled: false,
+      width_formula_enabled: false,
+      tip_circle_enabled: true,
     },
   };
 }
@@ -395,7 +417,26 @@ export function projectConfigFromRaw(raw: Record<string, any>): ProjectConfig {
     if (typeof hRaw.preview_second === 'number') cfg.hands.preview_second = hRaw.preview_second;
     for (const k of ['hour', 'minute', 'second'] as HandKind[]) {
       if (hRaw[k] && typeof hRaw[k] === 'object') {
-        Object.assign(cfg.hands[k], hRaw[k]);
+        const hk = hRaw[k];
+        const dst = cfg.hands[k];
+        Object.assign(dst, hk);
+        if (hk.centerline_preset === undefined) {
+          dst.centerline_preset =
+            dst.preset === 'wiggly_straight' ? 'wiggly_straight' : dst.preset === 'spiral' ? 'spiral' : 'straight';
+        }
+        if (hk.width_preset === undefined) {
+          dst.width_preset =
+            dst.preset === 'baton' ? 'baton' : dst.preset === 'swell_taper' ? 'swell_taper' : 'taper';
+        }
+        if (hk.centerline_formula_enabled === undefined) {
+          dst.centerline_formula_enabled = Boolean(dst.advanced_mode);
+        }
+        if (hk.width_formula_enabled === undefined) {
+          dst.width_formula_enabled = Boolean(dst.advanced_mode);
+        }
+        if (hk.tip_circle_enabled === undefined) {
+          dst.tip_circle_enabled = dst.preset === 'tip_circle' || dst.tip_circle_diam_mm > 0.5;
+        }
       }
     }
   }

@@ -212,47 +212,49 @@ export function compileMathExpr(expr: string): { fn?: ExprNode; error?: string }
   }
 }
 
-export function presetToFormulas(hand: SingleHandConfig): { centerline: string; width: string } {
+export function handCenterlineToFormula(hand: SingleHandConfig): string {
+  const cPreset =
+    hand.centerline_preset ??
+    (hand.preset === 'wiggly_straight' ? 'wiggly_straight' : hand.preset === 'spiral' ? 'spiral' : 'straight');
+  if (cPreset === 'wiggly_straight') {
+    const fadeEnd = Number(clampVal(hand.wave_end_t, 0.2, 0.95).toFixed(2));
+    const fadeStart = Number(Math.max(0, fadeEnd - 0.15).toFixed(2));
+    const freq2 = Number((hand.wave_frequency * 2).toFixed(2));
+    const amp = Number(hand.wave_amplitude_mm.toFixed(2));
+    return `sin(t * pi * ${freq2}) * ${amp} * (1 - smoothstep(${fadeStart}, ${fadeEnd}, t))`;
+  }
+  if (cPreset === 'spiral') {
+    const turns = Number(Math.max(0.25, hand.spiral_turns).toFixed(2));
+    const L = Math.max(15, hand.length_mm);
+    const maxR = Number(Math.min(L * 0.22, 24).toFixed(2));
+    return `(1 - step(0.55, t)) * sin((t / 0.55) * pi) * ${maxR} * sin((t / 0.55) * ${turns} * 2 * pi)`;
+  }
+  return '0';
+}
+
+export function handWidthToFormula(hand: SingleHandConfig): string {
   const baseW = Number(Math.max(1.2, hand.base_width_mm).toFixed(2));
   const tipW = Number(Math.max(0.8, hand.tip_width_mm).toFixed(2));
   const taperW = `${baseW} + (${tipW} - ${baseW}) * t`;
-
-  switch (hand.preset) {
-    case 'baton':
-      return { centerline: '0', width: `${baseW}` };
-    case 'wiggly_straight': {
-      const fadeEnd = Number(clampVal(hand.wave_end_t, 0.2, 0.95).toFixed(2));
-      const fadeStart = Number(Math.max(0, fadeEnd - 0.15).toFixed(2));
-      const freq2 = Number((hand.wave_frequency * 2).toFixed(2));
-      const amp = Number(hand.wave_amplitude_mm.toFixed(2));
-      return {
-        centerline: `sin(t * pi * ${freq2}) * ${amp} * (1 - smoothstep(${fadeStart}, ${fadeEnd}, t))`,
-        width: taperW,
-      };
-    }
-    case 'spiral': {
-      const turns = Number(Math.max(0.25, hand.spiral_turns).toFixed(2));
-      const L = Math.max(15, hand.length_mm);
-      const maxR = Number(Math.min(L * 0.22, 24).toFixed(2));
-      const w0 = Number((baseW * 0.75).toFixed(2));
-      return {
-        centerline: `(1 - step(0.55, t)) * sin((t / 0.55) * pi) * ${maxR} * sin((t / 0.55) * ${turns} * 2 * pi)`,
-        width: `(1 - step(0.55, t)) * (${w0} + (${tipW} - ${w0}) * (t / 0.55) * 0.5) + step(0.55, t) * (${taperW})`,
-      };
-    }
-    case 'swell_taper': {
-      const sp = Number(clampVal(hand.swell_pos, 0.15, 0.85).toFixed(2));
-      const amt = Number(Math.max(0, hand.swell_amount).toFixed(2));
-      return {
-        centerline: '0',
-        width: `max(0.8, (${taperW}) + exp(-pow((t - ${sp}) / 0.18, 2)) * ${amt})`,
-      };
-    }
-    case 'classic':
-    case 'tip_circle':
-    default:
-      return { centerline: '0', width: taperW };
+  const wPreset =
+    hand.width_preset ??
+    (hand.preset === 'baton' ? 'baton' : hand.preset === 'swell_taper' ? 'swell_taper' : 'taper');
+  if (wPreset === 'baton') {
+    return `${baseW}`;
   }
+  if (wPreset === 'swell_taper') {
+    const sp = Number(clampVal(hand.swell_pos, 0.15, 0.85).toFixed(2));
+    const amt = Number(Math.max(0, hand.swell_amount).toFixed(2));
+    return `max(0.8, (${taperW}) + exp(-pow((t - ${sp}) / 0.18, 2)) * ${amt})`;
+  }
+  return taperW;
+}
+
+export function presetToFormulas(hand: SingleHandConfig): { centerline: string; width: string } {
+  return {
+    centerline: handCenterlineToFormula(hand),
+    width: handWidthToFormula(hand),
+  };
 }
 
 export function applyHandPreset(hand: SingleHandConfig, preset: HandStylePreset): void {
@@ -299,6 +301,7 @@ export function applyHandPreset(hand: SingleHandConfig, preset: HandStylePreset)
       hand.tip_circle_diam_mm = 0;
       break;
     case 'tip_circle':
+      hand.tip_circle_enabled = true;
       hand.tip_circle_diam_mm = Math.max(10, hand.base_width_mm * 1.8);
       hand.tip_circle_hole_mm = hand.tip_circle_diam_mm * 0.5;
       hand.tip_circle_pos = 0.82;
@@ -325,15 +328,26 @@ export function sampleHandOutline(hand: SingleHandConfig, segments = 80): HandOu
   const baseW = Math.max(1.2, hand.base_width_mm);
   const tipW = Math.max(0.8, hand.tip_width_mm);
 
+  const useCenterFormula = hand.centerline_formula_enabled ?? hand.advanced_mode;
+  const useWidthFormula = hand.width_formula_enabled ?? hand.advanced_mode;
+  const cPreset =
+    hand.centerline_preset ??
+    (hand.preset === 'wiggly_straight' ? 'wiggly_straight' : hand.preset === 'spiral' ? 'spiral' : 'straight');
+  const wPreset =
+    hand.width_preset ??
+    (hand.preset === 'baton' ? 'baton' : hand.preset === 'swell_taper' ? 'swell_taper' : 'taper');
+  const tipCircleOn = (hand.tip_circle_enabled ?? (hand.preset === 'tip_circle' || hand.tip_circle_diam_mm > 0.5)) && hand.tip_circle_diam_mm > 0.5;
+
   let customY: ExprNode | undefined;
   let customW: ExprNode | undefined;
   let error: string | undefined;
 
-  if (hand.advanced_mode) {
+  if (useCenterFormula) {
     const cy = compileMathExpr(hand.formula_centerline || '0');
     if (cy.error) error = `y(t): ${cy.error}`;
     else customY = cy.fn;
-
+  }
+  if (useWidthFormula) {
     const cw = compileMathExpr(hand.formula_width || `${baseW}`);
     if (!error && cw.error) error = `w(t): ${cw.error}`;
     else customW = cw.fn;
@@ -360,16 +374,14 @@ export function sampleHandOutline(hand: SingleHandConfig, segments = 80): HandOu
     let y = 0;
     let w = baseW + (tipW - baseW) * t;
 
-    if (hand.advanced_mode && customY && customW) {
+    if (useCenterFormula && customY) {
       const yv = customY(t, L);
-      const wv = customW(t, L);
       y = Number.isFinite(yv) ? clampVal(yv, -L, L) : 0;
-      w = Number.isFinite(wv) ? clampVal(wv, 0.8, 60) : baseW;
-    } else if (hand.preset === 'wiggly_straight') {
+    } else if (cPreset === 'wiggly_straight') {
       const fadeEnd = clampVal(hand.wave_end_t, 0.2, 0.95);
       const fade = 1 - smoothstepVal(fadeEnd - 0.15, fadeEnd, t);
       y = Math.sin(t * Math.PI * 2 * hand.wave_frequency) * hand.wave_amplitude_mm * fade;
-    } else if (hand.preset === 'spiral') {
+    } else if (cPreset === 'spiral') {
       const turns = Math.max(0.25, hand.spiral_turns);
       const spiralEnd = 0.55;
       if (t < spiralEnd) {
@@ -379,28 +391,25 @@ export function sampleHandOutline(hand: SingleHandConfig, segments = 80): HandOu
         const r = Math.sin(u * Math.PI) * maxR;
         x = u * spiralEnd * L + r * Math.cos(angle) * 0.35;
         y = r * Math.sin(angle);
-        w = baseW * 0.75 + (tipW - baseW * 0.75) * u * 0.5;
-      } else {
-        x = t * L;
-        y = 0;
       }
-    } else if (hand.preset === 'swell_taper') {
+    }
+
+    if (useWidthFormula && customW) {
+      const wv = customW(t, L);
+      w = Number.isFinite(wv) ? clampVal(wv, 0.8, 60) : baseW;
+    } else if (wPreset === 'swell_taper') {
       const sp = clampVal(hand.swell_pos, 0.15, 0.85);
       const d = (t - sp) / 0.18;
       const swell = Math.exp(-d * d) * Math.max(0, hand.swell_amount);
       w = Math.max(0.8, w + swell);
-    } else if (hand.preset === 'baton') {
+    } else if (wPreset === 'baton') {
       w = baseW;
     }
 
     centerPts.push([x, y]);
     widths.push(w);
 
-    if (
-      hand.tip_circle_diam_mm > 0.5 &&
-      !tipCenter &&
-      t >= clampVal(hand.tip_circle_pos, 0.2, 0.98)
-    ) {
+    if (tipCircleOn && !tipCenter && t >= clampVal(hand.tip_circle_pos, 0.2, 0.98)) {
       tipCenter = [x, y];
     }
   }

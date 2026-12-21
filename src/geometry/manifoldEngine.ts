@@ -64,6 +64,58 @@ export function manifoldToBuffers(mf: any): MeshBuffers {
   };
 }
 
+export function plateShapeToFormula(cfg: PlateConfig): string {
+  const lobes = Math.max(4, Math.round(cfg.scallop_lobes || 12));
+  switch (cfg.shape) {
+    case 'scalloped':
+      return `R * (1 + 0.06 * cos(${lobes} * theta))`;
+    case 'squircle':
+      return 'R / pow(pow(abs(cos(theta)), 4) + pow(abs(sin(theta)), 4), 0.25)';
+    case 'octagon':
+      return 'R * (1 + 0.03 * cos(8 * theta))';
+    case 'hexagon':
+      return 'R * (1 + 0.05 * cos(6 * theta))';
+    case 'star':
+      return 'R * (0.93 + 0.07 * cos(12 * theta))';
+    case 'round':
+    case 'ring':
+    default:
+      return 'R';
+  }
+}
+
+export function plateStyleToFormula(cfg: PlateConfig): string {
+  const d = Number(Math.max(0, cfg.style_depth_mm || 0).toFixed(2));
+  const lobes = Math.max(2, Math.round(cfg.style_lobes || 12));
+  const rim = Number(Math.max(4, cfg.rim_width_mm || 18).toFixed(1));
+  switch (cfg.style) {
+    case 'flat':
+      return '0';
+    case 'rim':
+      return `step(R - ${rim}, r) * ${d}`;
+    case 'recessed':
+      return `(1 - step(R - ${rim}, r)) * -${d}`;
+    case 'fluted':
+      return `${d} * 0.5 * (1 + cos(${lobes} * theta))`;
+    case 'concentric':
+    case 'bullseye':
+      return `${d} * 0.5 * (1 + sin(r * 0.18))`;
+    case 'sunburst':
+    case 'radial_rays':
+      return `${d} * 0.5 * (1 + cos(${lobes} * theta)) * smoothstep(20, R, r)`;
+    case 'spiral':
+    case 'turbine':
+      return `${d} * 0.5 * (1 + sin(${lobes} * theta + r * 0.06))`;
+    case 'checkerboard':
+      return `${d} * step(0, sin(r * 0.15) * sin(${lobes} * theta))`;
+    case 'tri_wave':
+    case 'radial_wave':
+    case 'pleated':
+    default:
+      return `${d} * 0.5 * (1 + sin(r * 0.12) * cos(${lobes} * theta))`;
+  }
+}
+
 function buildPlate2D(M: any, cfg: PlateConfig): any {
   const { CrossSection } = M;
   const R = cfg.diameter_mm * 0.5;

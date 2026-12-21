@@ -1,9 +1,10 @@
 import pkg from '../../package.json';
 import changelog from '../changelog.json';
 import { export3mfBlob, exportStlZipBlob } from '../geometry/exporter';
-import { applyHandPreset, compileMathExpr, computeHandPhysics, presetToFormulas } from '../geometry/handsEngine';
+import { applyHandPreset, compileMathExpr, computeHandPhysics, handCenterlineToFormula, handWidthToFormula, presetToFormulas } from '../geometry/handsEngine';
+import { plateShapeToFormula, plateStyleToFormula } from '../geometry/manifoldEngine';
 import { availableLanguages, getLanguage, onLanguageChange, setLanguage, tr } from '../i18n/translator';
-import { DEFAULT_FILAMENT_COLORS, HandKind, HandShaftType, HandStylePreset, MovementTorqueType, PRINTER_BEDS, shouldSplitPlate } from '../models/config';
+import { DEFAULT_FILAMENT_COLORS, HandCenterlinePreset, HandKind, HandShaftType, HandStylePreset, HandWidthPreset, MovementTorqueType, PRINTER_BEDS, shouldSplitPlate } from '../models/config';
 import { AppStore } from '../state/store';
 import { availableThemes, getThemeKey, onThemeChange, setTheme } from '../theme/themeManager';
 import { PlateArrangementViewport } from './plateArrangementViewport';
@@ -848,50 +849,143 @@ export function mountApp(rootEl: HTMLElement): void {
   const handsKindTitle = document.createElement('h4');
   handsKindTitle.style.display = 'none';
 
-  const handPresetRow = document.createElement('div');
-  handPresetRow.className = 'row';
-  const handPresetLbl = document.createElement('label');
-  const handPresetSel = document.createElement('select');
-  const handPresetKeys: HandStylePreset[] = [
-    'classic',
-    'wiggly_straight',
-    'spiral',
-    'swell_taper',
-    'tip_circle',
-    'baton',
-  ];
-  handPresetKeys.forEach((p) => {
+  const centerFormulaDirty = new Map<HandKind, boolean>();
+  const widthFormulaDirty = new Map<HandKind, boolean>();
+  let shapeFormulaDirty = false;
+  let bumpFormulaDirty = false;
+
+  const handCenterRow = document.createElement('div');
+  handCenterRow.className = 'row';
+  const handCenterLbl = document.createElement('label');
+  const handCenterSel = document.createElement('select');
+  const centerKeys: HandCenterlinePreset[] = ['straight', 'wiggly_straight', 'spiral'];
+  centerKeys.forEach((p) => {
     const opt = document.createElement('option');
     opt.value = p;
-    handPresetSel.appendChild(opt);
+    handCenterSel.appendChild(opt);
   });
-  handPresetSel.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
-  handPresetSel.addEventListener('change', () => {
+  handCenterSel.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+  handCenterSel.addEventListener('change', () => {
     commitHands(() => {
-      applyHandPreset(store.config.hands[activeHandKind], handPresetSel.value as HandStylePreset);
+      store.config.hands[activeHandKind].centerline_preset = handCenterSel.value as HandCenterlinePreset;
     });
     refreshHandsUI();
   });
-
-  const handFormulaBtn = document.createElement('button');
-  handFormulaBtn.type = 'button';
-  handFormulaBtn.className = 'formula-toggle-btn';
-  handFormulaBtn.textContent = 'f(x)';
-  handFormulaBtn.addEventListener('click', () => {
+  const handCenterInput = document.createElement('input');
+  handCenterInput.type = 'text';
+  handCenterInput.className = 'formula-input';
+  const handCenterErr = document.createElement('div');
+  handCenterErr.style.fontSize = '11px';
+  handCenterErr.style.color = '#dc2626';
+  handCenterInput.addEventListener('input', () => {
+    centerFormulaDirty.set(activeHandKind, handCenterInput.value.trim().length > 0);
+    const res = compileMathExpr(handCenterInput.value);
+    handCenterErr.textContent = res.error ? res.error : '';
+    if (!res.error) {
+      commitHands(() => {
+        store.config.hands[activeHandKind].formula_centerline = handCenterInput.value;
+      });
+    }
+  });
+  const handCenterBtn = document.createElement('button');
+  handCenterBtn.type = 'button';
+  handCenterBtn.className = 'formula-toggle-btn';
+  handCenterBtn.textContent = 'f(x)';
+  handCenterBtn.addEventListener('click', () => {
     commitHands(() => {
       const hc = store.config.hands[activeHandKind];
-      hc.advanced_mode = !hc.advanced_mode;
-      if (hc.advanced_mode) {
-        const f = presetToFormulas(hc);
-        hc.formula_centerline = f.centerline;
-        hc.formula_width = f.width;
+      const next = !(hc.centerline_formula_enabled ?? hc.advanced_mode);
+      hc.centerline_formula_enabled = next;
+      if (next && !centerFormulaDirty.get(activeHandKind)) {
+        hc.formula_centerline = handCenterlineToFormula(hc);
       }
     });
     refreshHandsUI();
   });
+  handCenterRow.append(handCenterLbl, handCenterSel, handCenterInput, handCenterBtn);
+  handCenterRow.addEventListener('mouseenter', () => setStatusTip(tr('tips.hands.centerline')));
+  handCenterRow.addEventListener('mouseleave', () => setStatusTip(tr('editor.ready')));
+  handsCard.append(handCenterRow, handCenterErr);
 
+  const handWidthRow = document.createElement('div');
+  handWidthRow.className = 'row';
+  const handWidthLbl = document.createElement('label');
+  const handWidthSel = document.createElement('select');
+  const widthKeys: HandWidthPreset[] = ['taper', 'baton', 'swell_taper'];
+  widthKeys.forEach((p) => {
+    const opt = document.createElement('option');
+    opt.value = p;
+    handWidthSel.appendChild(opt);
+  });
+  handWidthSel.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+  handWidthSel.addEventListener('change', () => {
+    commitHands(() => {
+      store.config.hands[activeHandKind].width_preset = handWidthSel.value as HandWidthPreset;
+    });
+    refreshHandsUI();
+  });
+  const handWidthInput = document.createElement('input');
+  handWidthInput.type = 'text';
+  handWidthInput.className = 'formula-input';
+  const handWidthErr = document.createElement('div');
+  handWidthErr.style.fontSize = '11px';
+  handWidthErr.style.color = '#dc2626';
+  handWidthInput.addEventListener('input', () => {
+    widthFormulaDirty.set(activeHandKind, handWidthInput.value.trim().length > 0);
+    const res = compileMathExpr(handWidthInput.value);
+    handWidthErr.textContent = res.error ? res.error : '';
+    if (!res.error) {
+      commitHands(() => {
+        store.config.hands[activeHandKind].formula_width = handWidthInput.value;
+      });
+    }
+  });
+  const handWidthBtn = document.createElement('button');
+  handWidthBtn.type = 'button';
+  handWidthBtn.className = 'formula-toggle-btn';
+  handWidthBtn.textContent = 'f(x)';
+  handWidthBtn.addEventListener('click', () => {
+    commitHands(() => {
+      const hc = store.config.hands[activeHandKind];
+      const next = !(hc.width_formula_enabled ?? hc.advanced_mode);
+      hc.width_formula_enabled = next;
+      if (next && !widthFormulaDirty.get(activeHandKind)) {
+        hc.formula_width = handWidthToFormula(hc);
+      }
+    });
+    refreshHandsUI();
+  });
+  handWidthRow.append(handWidthLbl, handWidthSel, handWidthInput, handWidthBtn);
+  handWidthRow.addEventListener('mouseenter', () => setStatusTip(tr('tips.hands.width')));
+  handWidthRow.addEventListener('mouseleave', () => setStatusTip(tr('editor.ready')));
+  handsCard.append(handWidthRow, handWidthErr);
+
+  const tipCircleToggleRow = document.createElement('label');
+  tipCircleToggleRow.className = 'row-check';
+  tipCircleToggleRow.style.marginTop = '6px';
+  const tipCircleChk = document.createElement('input');
+  tipCircleChk.type = 'checkbox';
+  const tipCircleLbl = document.createElement('span');
+  tipCircleChk.addEventListener('change', () => {
+    commitHands(() => {
+      store.config.hands[activeHandKind].tip_circle_enabled = tipCircleChk.checked;
+    });
+    refreshHandsUI();
+  });
+  tipCircleToggleRow.append(tipCircleChk, tipCircleLbl);
+  tipCircleToggleRow.addEventListener('mouseenter', () => setStatusTip(tr('tips.hands.tip_circle_enable')));
+  tipCircleToggleRow.addEventListener('mouseleave', () => setStatusTip(tr('editor.ready')));
+  handsCard.appendChild(tipCircleToggleRow);
+
+  void presetToFormulas;
+  void applyHandPreset;
+  const handPresetRow = document.createElement('div');
+  handPresetRow.style.display = 'none';
+  const handPresetLbl = document.createElement('label');
+  const handPresetSel = document.createElement('select');
+  const handFormulaBtn = document.createElement('button');
+  handFormulaBtn.type = 'button';
   handPresetRow.append(handPresetLbl, handPresetSel, handFormulaBtn);
-  handsCard.appendChild(handPresetRow);
 
   const handColorRow = document.createElement('div');
   handColorRow.className = 'row';
@@ -1225,21 +1319,62 @@ export function mountApp(rootEl: HTMLElement): void {
     });
     handSubTabs.setActive(activeHandKind);
     void kindBtns;
-    handPresetLbl.textContent = tr('hands.preset');
-    Array.from(handPresetSel.options).forEach((o) => {
-      o.textContent = tr(`hands.preset_${o.value}`);
+    const cFormulaOn = Boolean(hc.centerline_formula_enabled ?? hc.advanced_mode);
+    const wFormulaOn = Boolean(hc.width_formula_enabled ?? hc.advanced_mode);
+    const cPreset: HandCenterlinePreset =
+      hc.centerline_preset ??
+      (hc.preset === 'wiggly_straight' ? 'wiggly_straight' : hc.preset === 'spiral' ? 'spiral' : 'straight');
+    const wPreset: HandWidthPreset =
+      hc.width_preset ??
+      (hc.preset === 'baton' ? 'baton' : hc.preset === 'swell_taper' ? 'swell_taper' : 'taper');
+    const tipOn = Boolean(hc.tip_circle_enabled ?? (hc.preset === 'tip_circle' || hc.tip_circle_diam_mm > 0.5));
+
+    handCenterLbl.textContent = tr('hands.centerline');
+    Array.from(handCenterSel.options).forEach((o) => {
+      o.textContent = tr(`hands.centerline_${o.value}`);
     });
-    handPresetSel.value = hc.preset === 'custom_formula' ? 'classic' : hc.preset;
-    handPresetSel.style.display = hc.advanced_mode ? 'none' : '';
-    handFormulaBtn.classList.toggle('active', hc.advanced_mode);
+    handCenterSel.value = cPreset;
+    handCenterSel.style.display = cFormulaOn ? 'none' : '';
+    handCenterInput.value = hc.formula_centerline;
+    handCenterInput.style.display = cFormulaOn ? '' : 'none';
+    handCenterErr.style.display = cFormulaOn ? '' : 'none';
+    handCenterBtn.classList.toggle('active', cFormulaOn);
+
+    handWidthLbl.textContent = tr('hands.width');
+    Array.from(handWidthSel.options).forEach((o) => {
+      o.textContent = tr(`hands.width_${o.value}`);
+    });
+    handWidthSel.value = wPreset;
+    handWidthSel.style.display = wFormulaOn ? 'none' : '';
+    handWidthInput.value = hc.formula_width;
+    handWidthInput.style.display = wFormulaOn ? '' : 'none';
+    handWidthErr.style.display = wFormulaOn ? '' : 'none';
+    handWidthBtn.classList.toggle('active', wFormulaOn);
+
+    tipCircleLbl.textContent = tr('hands.tip_circle_enable');
+    tipCircleChk.checked = tipOn;
+
+    // Show only relevant style modifier sliders
+    const showWave = !cFormulaOn && cPreset === 'wiggly_straight';
+    const showSpiral = !cFormulaOn && cPreset === 'spiral';
+    const showSwell = !wFormulaOn && wPreset === 'swell_taper';
+    hWaveAmp.el.style.display = showWave ? '' : 'none';
+    hWaveFreq.el.style.display = showWave ? '' : 'none';
+    hWaveEnd.el.style.display = showWave ? '' : 'none';
+    hSpiralTurns.el.style.display = showSpiral ? '' : 'none';
+    hSwellPos.el.style.display = showSwell ? '' : 'none';
+    hSwellAmt.el.style.display = showSwell ? '' : 'none';
+    hTipDiam.el.style.display = tipOn ? '' : 'none';
+    hTipHole.el.style.display = tipOn ? '' : 'none';
+    hTipPos.el.style.display = tipOn ? '' : 'none';
+    handStyleCard.style.display = showWave || showSpiral || showSwell || tipOn ? '' : 'none';
+
     handColorLbl.textContent = tr('editor.color1');
     handColorPicker.sync();
 
     handDimsTitle.textContent = tr('hands.grp_dims');
     handStyleTitle.textContent = tr('hands.grp_style');
-    handStyleCard.style.display = hc.advanced_mode ? 'none' : '';
-    handFormulaTitle.textContent = tr('hands.grp_formula');
-    handFormulaCard.style.display = hc.advanced_mode ? '' : 'none';
+    handFormulaCard.style.display = 'none';
     advWrap.style.display = 'none';
     advLbl.textContent = tr('hands.advanced_mode');
     advCb.checked = hc.advanced_mode;
@@ -1352,8 +1487,7 @@ export function mountApp(rootEl: HTMLElement): void {
 
   const shapeFormulaInput = document.createElement('input');
   shapeFormulaInput.type = 'text';
-  shapeFormulaInput.style.fontFamily = 'monospace';
-  shapeFormulaInput.style.fontSize = '11px';
+  shapeFormulaInput.className = 'formula-input';
 
   const shapeFormulaBtn = document.createElement('button');
   shapeFormulaBtn.type = 'button';
@@ -1361,7 +1495,11 @@ export function mountApp(rootEl: HTMLElement): void {
   shapeFormulaBtn.textContent = 'f(x)';
   shapeFormulaBtn.addEventListener('click', () => {
     store.pushUndo();
-    store.config.plate.custom_shape_formula_enabled = !store.config.plate.custom_shape_formula_enabled;
+    const next = !store.config.plate.custom_shape_formula_enabled;
+    store.config.plate.custom_shape_formula_enabled = next;
+    if (next && !shapeFormulaDirty) {
+      store.config.plate.shape_formula_r = plateShapeToFormula(store.config.plate);
+    }
     store.requestRebuild(true);
     refreshPlateUI();
   });
@@ -1377,6 +1515,7 @@ export function mountApp(rootEl: HTMLElement): void {
   shapeFormulaErr.style.fontSize = '11px';
   shapeFormulaErr.style.color = '#dc2626';
   shapeFormulaInput.addEventListener('input', () => {
+    shapeFormulaDirty = shapeFormulaInput.value.trim().length > 0;
     const res = compileMathExpr(shapeFormulaInput.value);
     shapeFormulaErr.textContent = res.error ? res.error : '';
     if (!res.error) {
@@ -1408,8 +1547,7 @@ export function mountApp(rootEl: HTMLElement): void {
 
   const bumpFormulaInput = document.createElement('input');
   bumpFormulaInput.type = 'text';
-  bumpFormulaInput.style.fontFamily = 'monospace';
-  bumpFormulaInput.style.fontSize = '11px';
+  bumpFormulaInput.className = 'formula-input';
 
   const bumpFormulaBtn = document.createElement('button');
   bumpFormulaBtn.type = 'button';
@@ -1417,7 +1555,11 @@ export function mountApp(rootEl: HTMLElement): void {
   bumpFormulaBtn.textContent = 'f(x)';
   bumpFormulaBtn.addEventListener('click', () => {
     store.pushUndo();
-    store.config.plate.custom_bump_formula_enabled = !store.config.plate.custom_bump_formula_enabled;
+    const next = !store.config.plate.custom_bump_formula_enabled;
+    store.config.plate.custom_bump_formula_enabled = next;
+    if (next && !bumpFormulaDirty) {
+      store.config.plate.bump_formula_z = plateStyleToFormula(store.config.plate);
+    }
     store.requestRebuild(true);
     refreshPlateUI();
   });
@@ -1433,6 +1575,7 @@ export function mountApp(rootEl: HTMLElement): void {
   bumpFormulaErr.style.fontSize = '11px';
   bumpFormulaErr.style.color = '#dc2626';
   bumpFormulaInput.addEventListener('input', () => {
+    bumpFormulaDirty = bumpFormulaInput.value.trim().length > 0;
     const res = compileMathExpr(bumpFormulaInput.value);
     bumpFormulaErr.textContent = res.error ? res.error : '';
     if (!res.error) {
