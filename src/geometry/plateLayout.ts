@@ -1,4 +1,4 @@
-import { getEffectiveSplitMode, HandKind, ProjectConfig } from '../models/config';
+import { getEffectiveSplitMode, HandKind, ProjectConfig, shouldFlipItemFaceDown } from '../models/config';
 import { MeshBuffers } from './manifoldEngine';
 
 export type LayoutItemKind =
@@ -22,6 +22,8 @@ export interface PlacedItem {
   y: number;
   w: number;
   h: number;
+  centerX: number;
+  centerY: number;
   rotated: boolean;
   rotationDeg: number;
 }
@@ -47,6 +49,7 @@ interface RawItem {
   colorHex: string;
   w: number;
   h: number;
+  flipFaceDown: boolean;
   mesh?: MeshBuffers;
 }
 
@@ -55,16 +58,161 @@ interface RasterMask {
   rows: number;
   wMm: number;
   hMm: number;
+  minX: number;
+  minY: number;
   cells: Uint8Array;
 }
 
-const CELL_MM = 3.0;
+const CELL_MM = 2.0;
+
+interface Point2D {
+  x: number;
+  y: number;
+}
 
 /**
- * Projects a 3D mesh rotated by `rotDeg` around its XY center onto a 2D boolean occupancy grid,
- * dilated by `padCells` to enforce inter-part clearance.
+ * Computes the 2D convex hull of a mesh's XY projection (centered at its bounding-box center)
+ * using 0.5 mm X-bucketing followed by Andrew's monotone chain.
  */
-function buildRotatedMask(mesh: MeshBuffers, rotDeg: number, padMm: number): RasterMask {
+function compute2DConvexHull(mesh: MeshBuffers, flipY: boolean): Point2D[] {
+  const p = mesh.positions;
+  const nVerts = Math.floor(p.length / 3);
+  if (nVerts === 0) return [];
+
+  const cx = 0.5 * (mesh.boundsMin[0] + mesh.boundsMax[0]);
+  const cy = 0.5 * (mesh.boundsMin[1] + mesh.boundsMax[1]);
+  const minDx = mesh.boundsMin[0] - cx;
+  const maxDx = mesh.boundsMax[0] - cx;
+  const bucketSize = 0.5;
+  const nBuckets = Math.max(1, Math.ceil((maxDx - minDx) / bucketSize) + 1);
+
+  const minYArr = new Float32Array(nBuckets).fill(Infinity);
+  const maxYArr = new Float32Array(nBuckets).fill(-Infinity);
+  const minXAtMinY = new Float32Array(nBuckets);
+  const maxXAtMaxY = new Float32Array(nBuckets);
+
+  for (let i = 0; i < nVerts; i++) {
+    const dx = p[i * 3] - cx;
+    const rawDy = p[i * 3 + 1] - cy;
+    const dy = flipY ? -rawDy : rawDy;
+    const b = Math.min(nBuckets - 1, Math.max(0, Math.floor((dx - minDx) / bucketSize)));
+    if (dy < minYArr[b]) {
+      minYArr[b] = dy;
+      minXAtMinY[b] = dx;
+    }
+    if (dy > maxYArr[b]) {
+      maxYArr[b] = dy;
+      maxXAtMaxY[b] = dx;
+    }
+  }
+
+  const pts: Point2D[] = [];
+  for (let b = 0; b < nBuckets; b++) {
+    if (minYArr[b] !== Infinity) {
+      pts.push({ x: minXAtMinY[b], y: minYArr[b] });
+      if (maxYArr[b] !== minYArr[b] || maxXAtMaxY[b] !== minXAtMinY[b]) {
+        pts.push({ x: maxXAtMaxY[b], y: maxYArr[b] });
+      }
+    }
+  }
+
+  if (pts.length <= 2) return pts;
+  pts.sort((a, b) => (a.x !== b.x ? a.x - b.x : a.y - b.y));
+
+  const cross = (o: Point2D, a: Point2D, b: Point2D) =>
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+
+  const lower: Point2D[] = [];
+  for (const pt of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], pt) <= 0) {
+      lower.pop();
+    }
+    lower.push(pt);
+  }
+
+  const upper: Point2D[] = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const pt = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], pt) <= 0) {
+      upper.pop();
+    }
+    upper.push(pt);
+  }
+
+  lower.pop();
+  upper.pop();
+  return lower.concat(upper);
+}
+
+function selectCandidateAngles(hull: Point2D[], usableW: number, usableH: number): number[] {
+  if (hull.length === 0) return [0, 90];
+
+  const fitting: Array<{ rot: number; w: number; h: number }> = [];
+  for (let rot = 0; rot < 360; rot += 5) {
+    const rad = (rot * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const pt of hull) {
+      const rx = pt.x * c - pt.y * s;
+      const ry = pt.x * s + pt.y * c;
+      if (rx < minX) minX = rx;
+      if (ry < minY) minY = ry;
+      if (rx > maxX) maxX = rx;
+      if (ry > maxY) maxY = ry;
+    }
+    const w = Math.max(1, maxX - minX);
+    const h = Math.max(1, maxY - minY);
+    if (w <= usableW && h <= usableH) {
+      fitting.push({ rot, w, h });
+    }
+  }
+
+  if (fitting.length === 0) return [];
+
+  const chosen = new Set<number>();
+  const fittingSet = new Set(fitting.map((f) => f.rot));
+
+  for (const card of [0, 90, 180, 270]) {
+    if (fittingSet.has(card)) chosen.add(card);
+  }
+
+  const addWithOpposite = (rot: number) => {
+    chosen.add(rot);
+    const opp = (rot + 180) % 360;
+    if (fittingSet.has(opp)) chosen.add(opp);
+  };
+
+  let bestH = fitting[0];
+  let bestW = fitting[0];
+  let bestArea = fitting[0];
+  let bestMaxDim = fitting[0];
+
+  for (const f of fitting) {
+    if (f.h < bestH.h) bestH = f;
+    if (f.w < bestW.w) bestW = f;
+    if (f.w * f.h < bestArea.w * bestArea.h) bestArea = f;
+    if (Math.max(f.w, f.h) < Math.max(bestMaxDim.w, bestMaxDim.h)) bestMaxDim = f;
+  }
+
+  addWithOpposite(bestH.rot);
+  addWithOpposite(bestW.rot);
+  addWithOpposite(bestArea.rot);
+  addWithOpposite(bestMaxDim.rot);
+
+  return Array.from(chosen).slice(0, 12);
+}
+
+/**
+ * Projects a 3D mesh rotated by `rotDeg` around its XY center onto a 2D boolean occupancy grid.
+ */
+function buildRotatedMask(
+  mesh: MeshBuffers,
+  rotDeg: number,
+  flipY: boolean,
+  gridCols: number,
+  gridRows: number
+): RasterMask {
   const cx = 0.5 * (mesh.boundsMin[0] + mesh.boundsMax[0]);
   const cy = 0.5 * (mesh.boundsMin[1] + mesh.boundsMax[1]);
   const rad = (rotDeg * Math.PI) / 180;
@@ -74,7 +222,7 @@ function buildRotatedMask(mesh: MeshBuffers, rotDeg: number, padMm: number): Ras
   const p = mesh.positions;
   const nVerts = Math.floor(p.length / 3);
   if (nVerts === 0) {
-    return { cols: 1, rows: 1, wMm: 1, hMm: 1, cells: new Uint8Array([1]) };
+    return { cols: 1, rows: 1, wMm: 1, hMm: 1, minX: -0.5, minY: -0.5, cells: new Uint8Array([1]) };
   }
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -83,7 +231,8 @@ function buildRotatedMask(mesh: MeshBuffers, rotDeg: number, padMm: number): Ras
 
   for (let i = 0; i < nVerts; i++) {
     const dx = p[i * 3] - cx;
-    const dy = p[i * 3 + 1] - cy;
+    const rawDy = p[i * 3 + 1] - cy;
+    const dy = flipY ? -rawDy : rawDy;
     const rx = dx * c - dy * s;
     const ry = dx * s + dy * c;
     rxArr[i] = rx;
@@ -96,11 +245,11 @@ function buildRotatedMask(mesh: MeshBuffers, rotDeg: number, padMm: number): Ras
 
   const wMm = Math.max(1, maxX - minX);
   const hMm = Math.max(1, maxY - minY);
-  const cols = Math.max(1, Math.ceil(wMm / CELL_MM));
-  const rows = Math.max(1, Math.ceil(hMm / CELL_MM));
-  const raw = new Uint8Array(cols * rows);
+  const cols = Math.min(gridCols, Math.max(1, Math.ceil(wMm / CELL_MM)));
+  const rows = Math.min(gridRows, Math.max(1, Math.ceil(hMm / CELL_MM)));
+  const cells = new Uint8Array(cols * rows);
 
-  // Mark triangle bounding boxes & vertices at 3mm resolution (fast & conservative)
+  // Mark triangle bounding boxes & vertices at CELL_MM resolution (fast & conservative)
   const idx = mesh.indices;
   for (let t = 0; t < idx.length; t += 3) {
     const i0 = idx[t], i1 = idx[t + 1], i2 = idx[t + 2];
@@ -115,7 +264,7 @@ function buildRotatedMask(mesh: MeshBuffers, rotDeg: number, padMm: number): Ras
 
     if (cMax - cMin <= 1 && rMax - rMin <= 1) {
       for (let rr = rMin; rr <= rMax; rr++) {
-        for (let cc = cMin; cc <= cMax; cc++) raw[rr * cols + cc] = 1;
+        for (let cc = cMin; cc <= cMax; cc++) cells[rr * cols + cc] = 1;
       }
       continue;
     }
@@ -125,41 +274,23 @@ function buildRotatedMask(mesh: MeshBuffers, rotDeg: number, padMm: number): Ras
     for (let rr = rMin; rr <= rMax; rr++) {
       const py = (rr + 0.5) * CELL_MM;
       for (let cc = cMin; cc <= cMax; cc++) {
-        if (raw[rr * cols + cc]) continue;
+        if (cells[rr * cols + cc]) continue;
         const px = (cc + 0.5) * CELL_MM;
         if (Math.abs(denom) < 1e-6) {
-          raw[rr * cols + cc] = 1;
+          cells[rr * cols + cc] = 1;
           continue;
         }
         const u = ((y1 - y2) * (px - x2) + (x2 - x1) * (py - y2)) / denom;
         const v = ((y2 - y0) * (px - x2) + (x0 - x2) * (py - y2)) / denom;
         const w = 1 - u - v;
         if (u >= -0.15 && v >= -0.15 && w >= -0.15) {
-          raw[rr * cols + cc] = 1;
-        }
-      }
-    }
-  }
-
-  // Dilate by padCells for inter-part gap
-  const padCells = Math.max(1, Math.ceil((padMm * 0.5) / CELL_MM));
-  const cells = new Uint8Array(cols * rows);
-  for (let r = 0; r < rows; r++) {
-    for (let c0 = 0; c0 < cols; c0++) {
-      if (!raw[r * cols + c0]) continue;
-      const rLo = Math.max(0, r - padCells);
-      const rHi = Math.min(rows - 1, r + padCells);
-      const cLo = Math.max(0, c0 - padCells);
-      const cHi = Math.min(cols - 1, c0 + padCells);
-      for (let rr = rLo; rr <= rHi; rr++) {
-        for (let cc = cLo; cc <= cHi; cc++) {
           cells[rr * cols + cc] = 1;
         }
       }
     }
   }
 
-  return { cols, rows, wMm, hMm, cells };
+  return { cols, rows, wMm, hMm, minX, minY, cells };
 }
 
 function packGroupWith2DSilhouettes(
@@ -182,28 +313,82 @@ function packGroupWith2DSilhouettes(
   const unplaced: string[] = [];
   let plateIdx = startPlateIndex;
 
-  for (const item of sorted) {
-    const angles =
-      item.kind === 'plate' || item.kind === 'hand'
-        ? [0, 45, 90, 135, 180, 225, 270, 315]
-        : [0, 90];
+  const padCells = gapMm > 0 ? Math.max(1, Math.ceil(gapMm / CELL_MM)) : 0;
+  const diskOffsets: Array<[number, number]> = [];
+  for (let dr = -padCells; dr <= padCells; dr++) {
+    for (let dc = -padCells; dc <= padCells; dc++) {
+      if (dr === 0 && dc === 0) continue;
+      if (dr * dr + dc * dc <= padCells * padCells) {
+        diskOffsets.push([dr, dc]);
+      }
+    }
+  }
 
+  const stampDilated = (occ: Uint8Array, mask: RasterMask, gr: number, gc: number) => {
+    const { cols, rows, cells } = mask;
+    for (let mr = 0; mr < rows; mr++) {
+      const mRow = mr * cols;
+      const bRow = (gr + mr) * gridCols + gc;
+      for (let mc = 0; mc < cols; mc++) {
+        if (!cells[mRow + mc]) continue;
+        occ[bRow + mc] = 1;
+        if (diskOffsets.length === 0) continue;
+        const isBoundary =
+          mr === 0 ||
+          mr === rows - 1 ||
+          mc === 0 ||
+          mc === cols - 1 ||
+          !cells[(mr - 1) * cols + mc] ||
+          !cells[(mr + 1) * cols + mc] ||
+          !cells[mRow + mc - 1] ||
+          !cells[mRow + mc + 1];
+        if (!isBoundary) continue;
+        const baseR = gr + mr;
+        const baseC = gc + mc;
+        for (let d = 0; d < diskOffsets.length; d++) {
+          const rr = baseR + diskOffsets[d][0];
+          const cc = baseC + diskOffsets[d][1];
+          if (rr >= 0 && rr < gridRows && cc >= 0 && cc < gridCols) {
+            occ[rr * gridCols + cc] = 1;
+          }
+        }
+      }
+    }
+  };
+
+  for (const item of sorted) {
     const candidates: Array<{ rot: number; mask: RasterMask }> = [];
-    for (const rot of angles) {
-      if (item.mesh && item.mesh.positions.length > 0) {
-        const mask = buildRotatedMask(item.mesh, rot, gapMm);
+    if (item.mesh && item.mesh.positions.length > 0) {
+      const hull = compute2DConvexHull(item.mesh, item.flipFaceDown);
+      const angles = selectCandidateAngles(hull, usableW, usableH);
+      for (const rot of angles) {
+        const mask = buildRotatedMask(item.mesh, rot, item.flipFaceDown, gridCols, gridRows);
         if (mask.wMm <= usableW && mask.hMm <= usableH && mask.cols <= gridCols && mask.rows <= gridRows) {
           candidates.push({ rot, mask });
         }
-      } else if (rot === 0 || rot === 90) {
-        const wMm = rot === 90 ? item.h : item.w;
-        const hMm = rot === 90 ? item.w : item.h;
+      }
+    } else {
+      let fallbackAngles = [0, 90];
+      const fits090 =
+        (item.w <= usableW && item.h <= usableH) || (item.h <= usableW && item.w <= usableH);
+      if (!fits090) {
+        fallbackAngles = [0, 90, 15, 30, 45, 60, 75];
+      }
+      for (const rot of fallbackAngles) {
+        const rad = (rot * Math.PI) / 180;
+        const ac = Math.abs(Math.cos(rad));
+        const as = Math.abs(Math.sin(rad));
+        const wMm = item.w * ac + item.h * as;
+        const hMm = item.w * as + item.h * ac;
         if (wMm <= usableW && hMm <= usableH) {
-          const cols = Math.max(1, Math.min(gridCols, Math.ceil((wMm + gapMm * 0.5) / CELL_MM)));
-          const rows = Math.max(1, Math.min(gridRows, Math.ceil((hMm + gapMm * 0.5) / CELL_MM)));
+          const cols = Math.min(gridCols, Math.max(1, Math.ceil(wMm / CELL_MM)));
+          const rows = Math.min(gridRows, Math.max(1, Math.ceil(hMm / CELL_MM)));
           const cells = new Uint8Array(cols * rows);
           cells.fill(1);
-          candidates.push({ rot, mask: { cols, rows, wMm, hMm, cells } });
+          candidates.push({
+            rot,
+            mask: { cols, rows, wMm, hMm, minX: -wMm * 0.5, minY: -hMm * 0.5, cells },
+          });
         }
       }
     }
@@ -213,14 +398,18 @@ function packGroupWith2DSilhouettes(
       continue;
     }
 
-    // Prefer orientations with smaller Y height to pack tightly from bottom-left
-    candidates.sort((a, b) => a.mask.hMm - b.mask.hMm);
+    // Prefer orientations with smaller bounding area, then smaller max dimension
+    candidates.sort(
+      (a, b) =>
+        a.mask.wMm * a.mask.hMm - b.mask.wMm * b.mask.hMm ||
+        Math.max(a.mask.wMm, a.mask.hMm) - Math.max(b.mask.wMm, b.mask.hMm)
+    );
 
     let placed = false;
     for (const entry of plates) {
       const occ = entry.occ;
       for (const cand of candidates) {
-        const { cols, rows, cells, wMm, hMm } = cand.mask;
+        const { cols, rows, cells, wMm, hMm, minX, minY } = cand.mask;
         const maxR = gridRows - rows;
         const maxC = gridCols - cols;
         for (let gr = 0; gr <= maxR && !placed; gr++) {
@@ -237,22 +426,20 @@ function packGroupWith2DSilhouettes(
               }
             }
             if (!clash) {
-              for (let mr = 0; mr < rows; mr++) {
-                const bRow = (gr + mr) * gridCols + gc;
-                const mRow = mr * cols;
-                for (let mc = 0; mc < cols; mc++) {
-                  if (cells[mRow + mc]) occ[bRow + mc] = 1;
-                }
-              }
+              stampDilated(occ, cand.mask, gr, gc);
+              const px = marginMm + gc * CELL_MM;
+              const py = marginMm + gr * CELL_MM;
               entry.plate.items.push({
                 id: item.id,
                 label: item.label,
                 kind: item.kind,
                 colorHex: item.colorHex,
-                x: marginMm + gc * CELL_MM,
-                y: marginMm + gr * CELL_MM,
+                x: px,
+                y: py,
                 w: wMm,
                 h: hMm,
+                centerX: px - minX,
+                centerY: py - minY,
                 rotated: cand.rot === 90 || cand.rot === 270,
                 rotationDeg: cand.rot,
               });
@@ -269,14 +456,8 @@ function packGroupWith2DSilhouettes(
     if (!placed) {
       const cand = candidates[0];
       const occ = new Uint8Array(gridCols * gridRows);
-      const { cols, rows, cells, wMm, hMm } = cand.mask;
-      for (let mr = 0; mr < rows; mr++) {
-        const bRow = mr * gridCols;
-        const mRow = mr * cols;
-        for (let mc = 0; mc < cols; mc++) {
-          if (cells[mRow + mc]) occ[bRow + mc] = 1;
-        }
-      }
+      const { wMm, hMm, minX, minY } = cand.mask;
+      stampDilated(occ, cand.mask, 0, 0);
       const newPlate: PrintPlate = {
         index: plateIdx++,
         colorHex,
@@ -293,6 +474,8 @@ function packGroupWith2DSilhouettes(
             y: marginMm,
             w: wMm,
             h: hMm,
+            centerX: marginMm - minX,
+            centerY: marginMm - minY,
             rotated: cand.rot === 90 || cand.rot === 270,
             rotationDeg: cand.rot,
           },
@@ -322,6 +505,12 @@ export function computePlateArrangement(
   const exportMode = cfg.printer.export_mode || 'by_color';
 
   const rawItems: RawItem[] = [];
+  const pushRaw = (item: Omit<RawItem, 'flipFaceDown'>) => {
+    rawItems.push({
+      ...item,
+      flipFaceDown: shouldFlipItemFaceDown(cfg.printer, item.kind),
+    });
+  };
   const diam = cfg.plate.diameter_mm;
   const aspect = cfg.plate.aspect_ratio || 1.0;
   const effSplit = getEffectiveSplitMode(cfg.plate, Math.min(bedX, bedY));
@@ -330,7 +519,7 @@ export function computePlateArrangement(
   const addPlatePiece = (idx: number, label: string, estW: number, estH: number) => {
     const id = `plate-${idx}`;
     const act = actualSizes?.[id];
-    rawItems.push({
+    pushRaw({
       id,
       label,
       kind: 'plate',
@@ -363,7 +552,7 @@ export function computePlateArrangement(
       const id = `accent-${i}`;
       const act = actualSizes?.[id];
       if (!act && !actualMeshes?.[id]) continue;
-      rawItems.push({
+      pushRaw({
         id,
         label: `A${i}`,
         kind: 'plate_accent',
@@ -381,7 +570,7 @@ export function computePlateArrangement(
       const id = `bowtie-${i}`;
       const act = actualSizes?.[id];
       if (!act && !actualMeshes?.[id]) continue;
-      rawItems.push({
+      pushRaw({
         id,
         label: `K${i}`,
         kind: 'bowtie',
@@ -396,7 +585,7 @@ export function computePlateArrangement(
   // Optional Bezel & Center Cap
   if (cfg.plate.bezel?.visible && exportMode !== 'ams_inplace') {
     const act = actualSizes?.['bezel-1'];
-    rawItems.push({
+    pushRaw({
       id: 'bezel-1',
       label: 'Bezel',
       kind: 'bezel',
@@ -410,7 +599,7 @@ export function computePlateArrangement(
   if (cfg.plate.center_cap?.visible) {
     const d = cfg.plate.center_cap.diameter_mm;
     const act = actualSizes?.['cap-1'];
-    rawItems.push({
+    pushRaw({
       id: 'cap-1',
       label: 'Cap',
       kind: 'cap',
@@ -429,7 +618,7 @@ export function computePlateArrangement(
       const estW = Math.max(6, nc.height_mm * (h >= 10 ? 0.78 : 0.52) * nc.scale_x);
       const estH = Math.max(6, nc.height_mm * nc.scale_y);
       const act = actualSizes?.[`num-${h}`];
-      rawItems.push({
+      pushRaw({
         id: `num-${h}`,
         label: String(h),
         kind: 'number',
@@ -444,7 +633,7 @@ export function computePlateArrangement(
       const tc = cfg.ticks[h];
       if (!tc?.visible) continue;
       const act = actualSizes?.[`tick-${h}`];
-      rawItems.push({
+      pushRaw({
         id: `tick-${h}`,
         label: `T${h}`,
         kind: 'tick',
@@ -458,7 +647,7 @@ export function computePlateArrangement(
     if (cfg.minute_track?.visible) {
       const act = actualSizes?.['track-1'];
       const d = cfg.minute_track.r_outer * 2;
-      rawItems.push({
+      pushRaw({
         id: 'track-1',
         label: 'Track',
         kind: 'track',
@@ -474,7 +663,7 @@ export function computePlateArrangement(
       if (!dc?.visible) continue;
       const id = `decor-${dk}`;
       const act = actualSizes?.[id];
-      rawItems.push({
+      pushRaw({
         id,
         label: dk.toUpperCase(),
         kind: 'decor',
@@ -493,7 +682,7 @@ export function computePlateArrangement(
     const act = actualSizes?.[`hand-${kind}`];
     const estW = Math.max(15, hc.length_mm + hc.tail_length_mm);
     const estH = Math.max(8, hc.base_width_mm, cfg.hands.attachment.collar_diameter_mm);
-    rawItems.push({
+    pushRaw({
       id: `hand-${kind}`,
       label: kind === 'hour' ? 'H' : kind === 'minute' ? 'M' : 'S',
       kind: 'hand',

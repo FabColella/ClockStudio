@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { MeshBuffers } from '../geometry/manifoldEngine';
 import { computePlateArrangement } from '../geometry/plateLayout';
+import { shouldFlipItemFaceDown } from '../models/config';
 import { AppStore } from '../state/store';
 import { getPalette, onThemeChange } from '../theme/themeManager';
 
@@ -122,10 +123,11 @@ export class PlateArrangementViewport {
       totalW = Math.max(totalW, originX + pl.bedX);
       totalH = Math.max(totalH, Math.abs(originY) + pl.bedY);
 
-      // Build plate slab (textured PEI golden-amber tint when face_down_pei is active!)
+      // Build plate slab (textured PEI golden-amber tint when any part on this plate is face-down)
+      const plateHasFaceDown = pl.items.some((it) => shouldFlipItemFaceDown(cfg.printer, it.kind));
       const bedGeo = new THREE.BoxGeometry(pl.bedX, pl.bedY, 2);
       const bedMat = new THREE.MeshStandardMaterial({
-        color: faceDown ? 0xd4b475 : 0xcbd5e1,
+        color: plateHasFaceDown ? 0xd4b475 : 0xcbd5e1,
         roughness: 0.78,
         metalness: 0.14,
       });
@@ -155,9 +157,9 @@ export class PlateArrangementViewport {
         const bb = g.boundingBox!;
         const cx = 0.5 * (bb.min.x + bb.max.x);
         const cy = 0.5 * (bb.min.y + bb.max.y);
-        const canFlip = it.kind !== 'hand' && it.kind !== 'bowtie';
+        const flipItem = shouldFlipItemFaceDown(cfg.printer, it.kind);
 
-        if (faceDown && canFlip) {
+        if (flipItem) {
           g.translate(-cx, -cy, -bb.max.z);
           g.rotateX(Math.PI);
         } else {
@@ -186,8 +188,8 @@ export class PlateArrangementViewport {
               return;
             }
             const sg = buffersToGeometry(subBuf);
-            sg.translate(wx - cx, wy - cy, wz - (faceDown ? bb.max.z : bb.min.z));
-            if (faceDown) sg.rotateX(Math.PI);
+            sg.translate(wx - cx, wy - cy, wz - (flipItem ? bb.max.z : bb.min.z));
+            if (flipItem) sg.rotateX(Math.PI);
             group.add(
               new THREE.Mesh(
                 sg,
@@ -222,8 +224,8 @@ export class PlateArrangementViewport {
 
         group.rotation.z = (rotDeg * Math.PI) / 180;
         group.position.set(
-          originX + it.x + it.w * 0.5,
-          originY - (it.y + it.h * 0.5),
+          originX + it.centerX,
+          originY - pl.bedY + it.centerY,
           0.1
         );
         this.rootGroup.add(group);

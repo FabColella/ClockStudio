@@ -201,6 +201,31 @@ export interface PlateConfig {
 
 export type ExportLayoutMode = 'by_color' | 'combined_plates' | 'ams_inplace';
 
+export type FaceDownTargetKey =
+  | 'plate'
+  | 'numbers'
+  | 'ticks'
+  | 'track'
+  | 'bezel'
+  | 'cap'
+  | 'decor'
+  | 'hands';
+
+export type FaceDownTargetsConfig = Record<FaceDownTargetKey, boolean>;
+
+export function defaultFaceDownTargets(): FaceDownTargetsConfig {
+  return {
+    plate: true,
+    numbers: true,
+    ticks: true,
+    track: true,
+    bezel: true,
+    cap: true,
+    decor: true,
+    hands: false,
+  };
+}
+
 export interface PrinterConfig {
   name: string;
   bed_x_mm: number;
@@ -209,7 +234,35 @@ export interface PrinterConfig {
   nozzle_diam_mm: number;
   export_mode: ExportLayoutMode;
   face_down_pei: boolean;
+  face_down_targets: FaceDownTargetsConfig;
   part_gap_mm: number;
+}
+
+export function shouldFlipItemFaceDown(printer: PrinterConfig, kind: string): boolean {
+  if (!printer.face_down_pei) return false;
+  const targets = printer.face_down_targets ?? defaultFaceDownTargets();
+  switch (kind) {
+    case 'plate':
+    case 'plate_accent':
+      return targets.plate;
+    case 'number':
+      return targets.numbers;
+    case 'tick':
+      return targets.ticks;
+    case 'track':
+      return targets.track;
+    case 'bezel':
+      return targets.bezel;
+    case 'cap':
+      return targets.cap;
+    case 'decor':
+      return targets.decor;
+    case 'hand':
+      return targets.hands;
+    case 'bowtie':
+    default:
+      return false;
+  }
 }
 
 export interface ThinWallConfig {
@@ -685,6 +738,7 @@ export function defaultProjectConfig(): ProjectConfig {
       nozzle_diam_mm: 0.4,
       export_mode: 'by_color',
       face_down_pei: false,
+      face_down_targets: defaultFaceDownTargets(),
       part_gap_mm: 8.0,
     },
     thin_wall: {
@@ -712,7 +766,11 @@ export function projectConfigFromRaw(raw: Record<string, any>): ProjectConfig {
     }
   }
   if (raw.printer && typeof raw.printer === 'object') {
-    Object.assign(cfg.printer, raw.printer);
+    const { face_down_targets, ...printerRest } = raw.printer;
+    Object.assign(cfg.printer, printerRest);
+    if (face_down_targets && typeof face_down_targets === 'object') {
+      Object.assign(cfg.printer.face_down_targets, face_down_targets);
+    }
     if (Array.isArray(raw.printer.available_colors)) {
       cfg.printer.available_colors = raw.printer.available_colors.map((c: any) => ({
         name: String(c.name || c.hex || '#FFFFFF'),

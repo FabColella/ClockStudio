@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { HandKind, ProjectConfig } from '../models/config';
+import { HandKind, PrinterConfig, ProjectConfig, shouldFlipItemFaceDown } from '../models/config';
 import { buildCalibrationCouponMeshes } from './analysisEngine';
 import { AssemblyOutput, MeshBuffers } from './manifoldEngine';
 import { computePlateArrangement } from './plateLayout';
@@ -78,53 +78,61 @@ export async function exportStlZipBlob(
   ticks: Record<number, MeshBuffers>,
   hands?: Partial<Record<HandKind, MeshBuffers>>,
   extra?: Partial<AssemblyOutput>,
-  faceDownPei = false
+  faceDownPei: boolean | PrinterConfig = false
 ): Promise<Blob> {
+  const shouldFlip = (kind: string): boolean => {
+    if (typeof faceDownPei === 'boolean') {
+      if (kind === 'cap') return true;
+      if (kind === 'hand' || kind === 'bowtie') return false;
+      return faceDownPei;
+    }
+    return shouldFlipItemFaceDown(faceDownPei, kind);
+  };
   const zip = new JSZip();
   if (quads.length === 1) {
-    zip.file('Piatto_Unico.stl', meshToBinarySTL(quads[0], faceDownPei));
+    zip.file('Piatto_Unico.stl', meshToBinarySTL(quads[0], shouldFlip('plate')));
   } else {
     quads.forEach((q, i) =>
-      zip.file(`Quadrante_0${i + 1}.stl`, meshToBinarySTL(q, faceDownPei))
+      zip.file(`Quadrante_0${i + 1}.stl`, meshToBinarySTL(q, shouldFlip('plate')))
     );
   }
   extra?.plateAccents?.forEach((a, i) => {
-    zip.file(`Rilievo_Colore2_0${i + 1}.stl`, meshToBinarySTL(a, faceDownPei));
+    zip.file(`Rilievo_Colore2_0${i + 1}.stl`, meshToBinarySTL(a, shouldFlip('plate_accent')));
   });
   extra?.bowtieKeys?.forEach((k, i) => {
     const pad = String(i + 1).padStart(2, '0');
-    zip.file(`Chiavetta_Bowtie_${pad}.stl`, meshToBinarySTL(k, false));
+    zip.file(`Chiavetta_Bowtie_${pad}.stl`, meshToBinarySTL(k, shouldFlip('bowtie')));
   });
   if (extra?.bezel && extra.bezel.positions.length > 0) {
-    zip.file('Ghiera_Bezel.stl', meshToBinarySTL(extra.bezel, faceDownPei));
+    zip.file('Ghiera_Bezel.stl', meshToBinarySTL(extra.bezel, shouldFlip('bezel')));
   }
   if (extra?.centerCap && extra.centerCap.positions.length > 0) {
-    zip.file('Copridado_Centro.stl', meshToBinarySTL(extra.centerCap, true));
+    zip.file('Copridado_Centro.stl', meshToBinarySTL(extra.centerCap, shouldFlip('cap')));
   }
   for (const [h, m] of Object.entries(numbers)) {
     const pad = h.padStart(2, '0');
-    zip.file(`Numero_${pad}.stl`, meshToBinarySTL(m, faceDownPei));
+    zip.file(`Numero_${pad}.stl`, meshToBinarySTL(m, shouldFlip('number')));
   }
   for (const [h, tm] of Object.entries(ticks)) {
     const pad = h.padStart(2, '0');
-    zip.file(`Tacchetta_${pad}.stl`, meshToBinarySTL(tm, faceDownPei));
+    zip.file(`Tacchetta_${pad}.stl`, meshToBinarySTL(tm, shouldFlip('tick')));
   }
   if (extra?.minuteTrack && extra.minuteTrack.positions.length > 0) {
-    zip.file('Traccia_60_Minuti.stl', meshToBinarySTL(extra.minuteTrack, faceDownPei));
+    zip.file('Traccia_60_Minuti.stl', meshToBinarySTL(extra.minuteTrack, shouldFlip('track')));
   }
   if (extra?.decor?.text1 && extra.decor.text1.positions.length > 0) {
-    zip.file('Decor_Testo_1.stl', meshToBinarySTL(extra.decor.text1, faceDownPei));
+    zip.file('Decor_Testo_1.stl', meshToBinarySTL(extra.decor.text1, shouldFlip('decor')));
   }
   if (extra?.decor?.text2 && extra.decor.text2.positions.length > 0) {
-    zip.file('Decor_Testo_2.stl', meshToBinarySTL(extra.decor.text2, faceDownPei));
+    zip.file('Decor_Testo_2.stl', meshToBinarySTL(extra.decor.text2, shouldFlip('decor')));
   }
   if (extra?.decor?.svg && extra.decor.svg.positions.length > 0) {
-    zip.file('Decor_Emblema_SVG.stl', meshToBinarySTL(extra.decor.svg, faceDownPei));
+    zip.file('Decor_Emblema_SVG.stl', meshToBinarySTL(extra.decor.svg, shouldFlip('decor')));
   }
   if (hands) {
     for (const [k, hm] of Object.entries(hands)) {
       if (!hm) continue;
-      zip.file(`${HAND_FILE_NAMES[k as HandKind]}.stl`, meshToBinarySTL(hm, false));
+      zip.file(`${HAND_FILE_NAMES[k as HandKind]}.stl`, meshToBinarySTL(hm, shouldFlip('hand')));
     }
   }
   return zip.generateAsync({ type: 'blob' });
@@ -241,7 +249,7 @@ export async function export3mfBlob(
 
   const { actualSizes, actualMeshes } = collectActualMeshesAndSizes(quads, numbers, ticks, hands, extra);
   const arrangement = computePlateArrangement(cfg, cfg.printer.part_gap_mm, 10, actualSizes, actualMeshes);
-  const faceDown = Boolean(cfg.printer.face_down_pei);
+  const faceDown = shouldFlipItemFaceDown(cfg.printer, 'plate');
   const isAmsInplace = cfg.printer.export_mode === 'ams_inplace';
 
   const colorList: string[] = [];
@@ -316,14 +324,14 @@ export async function export3mfBlob(
     const objIds: number[] = [];
 
     for (const it of pl.items) {
-      const { mesh, name, canFlipFaceDown } = lookupMesh(it.kind, it.id);
+      const { mesh, name } = lookupMesh(it.kind, it.id);
       if (!mesh || mesh.positions.length === 0) continue;
 
       const rad = ((it.rotationDeg || (it.rotated ? 90 : 0)) * Math.PI) / 180;
       const cosR = Number(Math.cos(rad).toFixed(6));
       const sinR = Number(Math.sin(rad).toFixed(6));
-      const tx = plateOriginX + it.x + it.w * 0.5;
-      const ty = it.y + it.h * 0.5;
+      const tx = plateOriginX + it.centerX;
+      const ty = it.centerY;
       // 3MF 3x4 row-major affine matrix: [cosR sinR 0; -sinR cosR 0; 0 0 1; tx ty 0]
       const transform = `${cosR} ${sinR} 0 ${-sinR} ${cosR} 0 0 0 1 ${tx.toFixed(4)} ${ty.toFixed(4)} 0`;
 
@@ -491,7 +499,7 @@ export async function export3mfBlob(
       const cIdx = getColorIndex(it.colorHex);
       objects.push(
         build3mfObjectXml(id, name, mesh, cIdx, {
-          flipFaceDown: faceDown && canFlipFaceDown,
+          flipFaceDown: shouldFlipItemFaceDown(cfg.printer, it.kind),
         })
       );
       items.push(`<item objectid="${id}" transform="${transform}"/>`);

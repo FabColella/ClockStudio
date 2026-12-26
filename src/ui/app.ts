@@ -15,7 +15,9 @@ import {
 } from '../i18n/translator';
 import {
   DEFAULT_FILAMENT_COLORS,
+  defaultFaceDownTargets,
   ExportLayoutMode,
+  FaceDownTargetKey,
   FilamentColor,
   getEffectiveSplitMode,
   HandKind,
@@ -1256,6 +1258,7 @@ export function mountApp(rootEl: HTMLElement): void {
     (val) => {
       store.config.printer.export_mode = val;
       store.emitConfigChanged();
+      syncFaceDownTargets();
       renderPrinterPreview();
     },
     undefined,
@@ -1267,12 +1270,71 @@ export function mountApp(rootEl: HTMLElement): void {
     (v) => {
       store.config.printer.face_down_pei = v;
       store.emitConfigChanged();
+      syncFaceDownTargets();
       renderPrinterPreview();
     },
     undefined,
     setStatusTip
   );
-  pExportOptsCard.append(pExportOptsTitle, pExportModeRow.el, pFaceDownChk.el);
+
+  const pFaceDownTargetsWrap = document.createElement('div');
+  pFaceDownTargetsWrap.className = 'face-down-targets-wrap';
+  const pFaceDownTargetsTitle = document.createElement('div');
+  pFaceDownTargetsTitle.className = 'face-down-targets-title';
+  const pFaceDownTargetsGrid = document.createElement('div');
+  pFaceDownTargetsGrid.className = 'face-down-targets-grid';
+
+  const fdTargetKeys: FaceDownTargetKey[] = [
+    'plate',
+    'numbers',
+    'ticks',
+    'track',
+    'bezel',
+    'cap',
+    'decor',
+    'hands',
+  ];
+  const fdEmbeddedInAms = new Set<FaceDownTargetKey>([
+    'numbers',
+    'ticks',
+    'track',
+    'bezel',
+    'decor',
+  ]);
+  const fdTargetControls = fdTargetKeys.map((key) => {
+    const label = document.createElement('label');
+    label.className = 'face-down-target-chip';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    const span = document.createElement('span');
+    cb.addEventListener('change', () => {
+      if (!store.config.printer.face_down_targets) {
+        store.config.printer.face_down_targets = defaultFaceDownTargets();
+      }
+      store.config.printer.face_down_targets[key] = cb.checked;
+      store.emitConfigChanged();
+      renderPrinterPreview();
+    });
+    label.addEventListener('mouseenter', () => setStatusTip(tr(`tips.printer.fd_${key}`)));
+    label.addEventListener('mouseleave', () => setStatusTip(tr('editor.ready')));
+    label.append(cb, span);
+    pFaceDownTargetsGrid.appendChild(label);
+    return { key, label, cb, span };
+  });
+
+  const syncFaceDownTargets = () => {
+    const enabled = Boolean(store.config.printer.face_down_pei);
+    const isAms = store.config.printer.export_mode === 'ams_inplace';
+    pFaceDownTargetsWrap.style.display = enabled ? 'block' : 'none';
+    const targets = store.config.printer.face_down_targets ?? defaultFaceDownTargets();
+    fdTargetControls.forEach(({ key, label, cb }) => {
+      cb.checked = Boolean(targets[key]);
+      label.style.display = isAms && fdEmbeddedInAms.has(key) ? 'none' : 'flex';
+    });
+  };
+
+  pFaceDownTargetsWrap.append(pFaceDownTargetsTitle, pFaceDownTargetsGrid);
+  pExportOptsCard.append(pExportOptsTitle, pExportModeRow.el, pFaceDownChk.el, pFaceDownTargetsWrap);
   printerLeft.appendChild(pExportOptsCard);
 
   // Card 3: Filament Colors & Surface Finishes
@@ -1420,7 +1482,7 @@ export function mountApp(rootEl: HTMLElement): void {
       store.lastGeometry.ticks,
       store.lastGeometry.hands,
       store.lastGeometry,
-      store.config.printer.face_down_pei
+      store.config.printer
     );
     downloadBlob(blob, 'clock_studio_stls.zip');
   };
@@ -1737,6 +1799,11 @@ export function mountApp(rootEl: HTMLElement): void {
     pGapSlider.retranslate();
     pExportModeRow.retranslate();
     pFaceDownChk.retranslate();
+    pFaceDownTargetsTitle.textContent = tr('printer.face_down_targets');
+    fdTargetControls.forEach(({ key, span }) => {
+      span.textContent = tr(`printer.fd_${key}`);
+    });
+    syncFaceDownTargets();
     renderFilamentChips();
 
     btnCouponBar.innerHTML = `${renderIconSvg('ruler', 15)}<span>${tr('analysis.btn_coupon')}</span>`;
@@ -1763,6 +1830,7 @@ export function mountApp(rootEl: HTMLElement): void {
     pGapSlider.sync();
     pExportModeRow.sync();
     pFaceDownChk.sync();
+    syncFaceDownTargets();
     renderFilamentChips();
     numbersTab.sync();
     plateTab.sync();
