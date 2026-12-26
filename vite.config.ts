@@ -11,5 +11,13 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     target: 'es2022',
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ['three'],
+          vendor: ['jszip', 'opentype.js'],
+        },
+      },
+    },
   },
 });

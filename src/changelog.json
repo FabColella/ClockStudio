@@ -1,5 +1,25 @@
 [
   {
+    "version": "Upcoming",
+    "date": "",
+    "notes": {
+      "en": [
+        "Added 60-minute chapter rings, bezel, center cap, curved dial text, and custom SVG inlays",
+        "Added new plate shapes, guilloché relief, 2/6/hub splits, bowtie keys, and rear LED channel",
+        "Upgraded Hands with Dauphine/Cathedral/Spade/Breguet styles, skeleton slots, and Auto-Balance",
+        "Added Analysis tab with 3D thin-wall highlights, BOM mass, and 12-minute fit-test coupon",
+        "Added 2D polygon nesting, AMS in-place & face-down PEI 3MF export, wall studio, and link sharing"
+      ],
+      "it": [
+        "Aggiunti traccia 60 minuti, ghiera, copridado, scritte curve sul quadrante e intarsi SVG",
+        "Aggiunte nuove forme piatto, rilievo guilloché, tagli 2/6/mozzo, chiavette bowtie e canale LED",
+        "Lancette potenziate con stili Dauphine/Cattedrale/Breguet, asola scheletrata e Auto-Bilancia",
+        "Aggiunta scheda Analisi con pareti sottili 3D, stima grammi filamento e provino tolleranze",
+        "Aggiunti nesting 2D, export 3MF AMS in-place e faccia in giù PEI, parete virtuale e link progetto"
+      ]
+    }
+  },
+  {
     "version": "v0.0.4",
     "date": "2026-12-21",
     "notes": {

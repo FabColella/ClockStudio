@@ -1,0 +1,17 @@
+{
+  "name": "Clock Studio — 3D Wall Clock Designer",
+  "short_name": "Clock Studio",
+  "description": "Parametric 3D-printable wall clock CAD studio with multi-color 3MF & STL export.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#1E2025",
+  "theme_color": "#5C6BC0",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,0 +1,103 @@
+{
+  "language": "en",
+  "theme": "light",
+  "quadrant_color": "#EDEBE4",
+  "clearance_mm": 0.25,
+  "plate": {
+    "shape": "arch",
+    "style": "recessed",
+    "diameter_mm": 320,
+    "aspect_ratio": 1.18,
+    "thickness_mm": 12,
+    "style_depth_mm": 2.5,
+    "rim_width_mm": 16,
+    "bevel_mm": 1.0,
+    "split_mode": "half",
+    "dovetail_mode": "bowtie",
+    "dovetail_depth_mm": 8,
+    "keyhole_mount": true,
+    "led_channel": true,
+    "wall_standoffs": true,
+    "standoff_height_mm": 4
+  },
+  "minute_track": {
+    "visible": true,
+    "style": "dots",
+    "skip_hours": true,
+    "r_outer": 126,
+    "length": 4,
+    "width": 2.4,
+    "thickness": 2.5,
+    "z_offset": 1.0,
+    "rail_ring_width": 1.5,
+    "plate_cut_mode": "front",
+    "color_hex": "#1A1A1A"
+  },
+  "decor": {
+    "svg": {
+      "visible": true,
+      "preset": "compass",
+      "custom_svg": "",
+      "custom_name": "",
+      "size_mm": 64,
+      "x_mm": 0,
+      "y_mm": 0,
+      "rotation_deg": 0,
+      "thickness_mm": 2.5,
+      "z_offset_mm": 0.8,
+      "plate_cut_mode": "front",
+      "color_hex": "#C9A24D"
+    }
+  },
+  "numbers": {
+    "1": { "hour": 1, "visible": true, "x": 52, "y": 98, "z_offset": 8, "thickness": 4, "height_mm": 28, "angle_deg": -30, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "2": { "hour": 2, "visible": true, "x": 90, "y": 56, "z_offset": 8, "thickness": 4, "height_mm": 28, "angle_deg": -60, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "3": { "hour": 3, "visible": true, "x": 104, "y": 0, "z_offset": 8, "thickness": 4.5, "height_mm": 32, "angle_deg": -90, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "4": { "hour": 4, "visible": true, "x": 90, "y": -58, "z_offset": 8, "thickness": 4, "height_mm": 28, "angle_deg": -120, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "5": { "hour": 5, "visible": true, "x": 54, "y": -104, "z_offset": 8, "thickness": 4, "height_mm": 28, "angle_deg": -150, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "6": { "hour": 6, "visible": true, "x": 0, "y": -120, "z_offset": 8, "thickness": 4.5, "height_mm": 32, "angle_deg": 180, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "7": { "hour": 7, "visible": true, "x": -54, "y": -104, "z_offset": 8, "thickness": 4, "height_mm": 28, "angle_deg": 150, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "8": { "hour": 8, "visible": true, "x": -90, "y": -58, "z_offset": 8, "thickness": 4, "height_mm": 28, "angle_deg": 120, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "9": { "hour": 9, "visible": true, "x": -104, "y": 0, "z_offset": 8, "thickness": 4.5, "height_mm": 32, "angle_deg": 90, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "10": { "hour": 10, "visible": true, "x": -90, "y": 56, "z_offset": 8, "thickness": 4, "height_mm": 28, "angle_deg": 60, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "11": { "hour": 11, "visible": true, "x": -52, "y": 98, "z_offset": 8, "thickness": 4, "height_mm": 28, "angle_deg": 30, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#1A1A1A", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true },
+    "12": { "hour": 12, "visible": true, "x": 0, "y": 112, "z_offset": 8, "thickness": 4.5, "height_mm": 34, "angle_deg": 0, "font_name": "DejaVuSerif-Bold.ttf", "color_hex": "#C85A32", "scale_x": 1, "scale_y": 1, "plate_cut_mode": "front", "char_spacing_mm": 1, "roman_numeral": true, "watchmaker_four": true }
+  },
+  "hands": {
+    "hour": {
+      "visible": true,
+      "length_mm": 74,
+      "tail_length_mm": 18,
+      "base_width_mm": 6.5,
+      "tip_width_mm": 2.2,
+      "thickness_mm": 2.0,
+      "color_hex": "#1A1A1A",
+      "centerline_preset": "straight",
+      "width_preset": "taper",
+      "tip_preset": "breguet_moon",
+      "tip_circle_enabled": true,
+      "tip_circle_diam_mm": 13,
+      "tip_circle_hole_mm": 7,
+      "tip_circle_pos": 0.76
+    },
+    "minute": {
+      "visible": true,
+      "length_mm": 106,
+      "tail_length_mm": 24,
+      "base_width_mm": 5.5,
+      "tip_width_mm": 1.8,
+      "thickness_mm": 1.8,
+      "color_hex": "#1A1A1A",
+      "centerline_preset": "straight",
+      "width_preset": "taper",
+      "tip_preset": "breguet_moon",
+      "tip_circle_enabled": true,
+      "tip_circle_diam_mm": 11.5,
+      "tip_circle_hole_mm": 6,
+      "tip_circle_pos": 0.8
+    },
+    "second": {
+      "visible": false
+    }
+  }
+}

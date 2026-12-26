@@ -1,26 +1,22 @@
-import { MeshBuffers } from '../geometry/manifoldEngine';
+import { AssemblyOutput } from '../geometry/manifoldEngine';
+import { tr } from '../i18n/translator';
 import {
-  HandKind,
-  ProjectConfig,
   defaultProjectConfig,
+  ProjectConfig,
   projectConfigFromRaw,
 } from '../models/config';
 import type { WorkerResponse } from '../workers/geometryWorker';
 import {
   arrayBufferToBase64,
   base64ToArrayBuffer,
+  decodeProjectFromUrlToken,
   loadAllCustomFontsFromDb,
   loadConfigFromStorage,
   saveConfigToStorage,
   saveCustomFontToDb,
 } from './persistence';
 
-export interface GeometrySnapshot {
-  quads: MeshBuffers[];
-  numbers: Record<number, MeshBuffers>;
-  ticks: Record<number, MeshBuffers>;
-  hands: Partial<Record<HandKind, MeshBuffers>>;
-}
+export type GeometrySnapshot = AssemblyOutput;
 
 export class AppStore {
   config: ProjectConfig = defaultProjectConfig();
@@ -28,14 +24,18 @@ export class AppStore {
   selectedHours = new Set<number>([12]);
   selectedTickHour = 12;
   selectedTickHours = new Set<number>([12]);
-  activeFocus: 'number' | 'tick' = 'number';
+  activeFocus: 'number' | 'tick' | 'track' = 'number';
   showQuadrant = true;
   explodeFactor = 0.0;
+  snapEnabled = false;
+  guidesVisible = false;
+  wallPreviewMode: 'off' | 'plaster' | 'slate' | 'oak' | 'sage' = 'off';
   fontCache = new Map<string, ArrayBuffer>();
   availableFonts: string[] = [];
   customFontNames = new Set<string>();
   lastGeometry: GeometrySnapshot | null = null;
 
+  private sentWorkerFonts = new Set<string>();
   private undoStack: string[] = [];
   private redoStack: string[] = [];
   private worker: Worker | null = null;
@@ -50,7 +50,7 @@ export class AppStore {
   private statusListeners = new Set<(msg: string) => void>();
   private fontsLoadedListeners = new Set<() => void>();
   private liveTransformListeners = new Set<() => void>();
-  private focusListeners = new Set<(mode: 'number' | 'tick') => void>();
+  private focusListeners = new Set<(mode: 'number' | 'tick' | 'track') => void>();
 
   constructor() {
     if (typeof Worker !== 'undefined') {
@@ -65,13 +65,11 @@ export class AppStore {
           this.emitBusy(false, `Error: ${res.error}`);
           return;
         }
-        this.lastGeometry = {
-          quads: res.quads,
-          numbers: res.numbers,
-          ticks: res.ticks,
-          hands: res.hands ?? {},
-        };
-        this.emitBusy(false, 'Ready');
+        const { generationId, error, ...geo } = res;
+        void generationId;
+        void error;
+        this.lastGeometry = geo;
+        this.emitBusy(false, tr('editor.ready'));
         this.geometryListeners.forEach((cb) => cb(this.lastGeometry!));
       };
     }
@@ -80,6 +78,16 @@ export class AppStore {
       const saved = loadConfigFromStorage();
       if (saved) {
         this.config = projectConfigFromRaw(saved);
+      }
+
+      // Check URL hash (#clock=...) for shared clock designs
+      if (window.location.hash.startsWith('#clock=')) {
+        const tok = window.location.hash.slice('#clock='.length);
+        decodeProjectFromUrlToken(tok).then((decoded) => {
+          if (decoded) {
+            this.loadRaw(decoded, false);
+          }
+        });
       }
 
       fetch('./fonts/index.json')
@@ -97,6 +105,7 @@ export class AppStore {
           for (const name of names) {
             this.fontCache.set(name, fonts[name]);
             this.customFontNames.add(name);
+            this.sentWorkerFonts.delete(name);
             if (!this.availableFonts.includes(name)) {
               this.availableFonts.unshift(name);
             }
@@ -106,16 +115,21 @@ export class AppStore {
         }
       });
 
-      const neededFonts = new Set<string>(['DejaVuSerif-Bold.ttf']);
-      for (let h = 1; h <= 12; h++) {
-        if (this.config.numbers[h]?.font_name) {
-          neededFonts.add(this.config.numbers[h].font_name);
-        }
-      }
+      const neededFonts = this.collectNeededFonts();
       Promise.all(Array.from(neededFonts).map((f) => this.ensureFontLoaded(f))).then(() => {
         this.requestRebuild(true);
       });
     }
+  }
+
+  private collectNeededFonts(): Set<string> {
+    const needed = new Set<string>(['DejaVuSerif-Bold.ttf']);
+    for (let h = 1; h <= 12; h++) {
+      if (this.config.numbers[h]?.font_name) needed.add(this.config.numbers[h].font_name);
+    }
+    if (this.config.decor?.text1?.font_name) needed.add(this.config.decor.text1.font_name);
+    if (this.config.decor?.text2?.font_name) needed.add(this.config.decor.text2.font_name);
+    return needed;
   }
 
   onConfigChange(cb: () => void): () => void {
@@ -150,12 +164,12 @@ export class AppStore {
     this.liveTransformListeners.add(cb);
     return () => this.liveTransformListeners.delete(cb);
   }
-  onFocusChange(cb: (mode: 'number' | 'tick') => void): () => void {
+  onFocusChange(cb: (mode: 'number' | 'tick' | 'track') => void): () => void {
     this.focusListeners.add(cb);
     return () => this.focusListeners.delete(cb);
   }
 
-  setActiveFocus(mode: 'number' | 'tick'): void {
+  setActiveFocus(mode: 'number' | 'tick' | 'track'): void {
     if (this.activeFocus !== mode) {
       this.activeFocus = mode;
       this.focusListeners.forEach((cb) => cb(mode));
@@ -237,6 +251,7 @@ export class AppStore {
             const buf = base64ToArrayBuffer(b64);
             this.fontCache.set(name, buf);
             this.customFontNames.add(name);
+            this.sentWorkerFonts.delete(name);
             if (!this.availableFonts.includes(name)) {
               this.availableFonts.unshift(name);
             }
@@ -254,12 +269,7 @@ export class AppStore {
     this.config = projectConfigFromRaw(raw);
     saveConfigToStorage(this.config);
     this.configListeners.forEach((cb) => cb());
-    const neededFonts = new Set<string>();
-    for (let h = 1; h <= 12; h++) {
-      if (this.config.numbers[h]?.font_name) {
-        neededFonts.add(this.config.numbers[h].font_name);
-      }
-    }
+    const neededFonts = this.collectNeededFonts();
     Promise.all(Array.from(neededFonts).map((f) => this.ensureFontLoaded(f))).then(() => {
       this.requestRebuild(true);
     });
@@ -344,23 +354,27 @@ export class AppStore {
       if (r.ok) {
         const buf = await r.arrayBuffer();
         this.fontCache.set(name, buf);
+        this.sentWorkerFonts.delete(name);
       }
     } catch {
       // ignore
     }
   }
 
-  setFontBuffer(buf: ArrayBuffer, name: string): void {
+  setFontBuffer(buf: ArrayBuffer, name: string, applyToNumbers = true): void {
     this.fontCache.set(name, buf);
     this.customFontNames.add(name);
+    this.sentWorkerFonts.delete(name);
     void saveCustomFontToDb(name, buf.slice(0));
     if (!this.availableFonts.includes(name)) {
       this.availableFonts.unshift(name);
       this.fontsLoadedListeners.forEach((cb) => cb());
     }
-    this.selectedHours.forEach((h) => {
-      this.config.numbers[h].font_name = name;
-    });
+    if (applyToNumbers) {
+      this.selectedHours.forEach((h) => {
+        this.config.numbers[h].font_name = name;
+      });
+    }
     saveConfigToStorage(this.config);
     this.requestRebuild(true);
   }
@@ -375,13 +389,15 @@ export class AppStore {
     }
     const launch = () => {
       if (!this.worker) return;
-      this.emitBusy(true, skipBooleans ? 'Preview...' : 'Building 3D...');
+      this.emitBusy(true, tr(skipBooleans ? 'editor.busy_preview' : 'editor.busy_building'));
       const fontBuffers: Record<string, ArrayBuffer> = {};
       const transfers: Transferable[] = [];
       for (const [k, v] of this.fontCache.entries()) {
+        if (this.sentWorkerFonts.has(k)) continue;
         const copy = v.slice(0);
         fontBuffers[k] = copy;
         transfers.push(copy);
+        this.sentWorkerFonts.add(k);
       }
       this.worker.postMessage(
         {
@@ -394,6 +410,6 @@ export class AppStore {
       );
     };
     if (immediate) launch();
-    else this.debounceTimer = window.setTimeout(launch, skipBooleans ? 16 : 120);
+    else this.debounceTimer = window.setTimeout(launch, skipBooleans ? 16 : 90);
   }
 }

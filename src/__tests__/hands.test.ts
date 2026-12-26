@@ -1,7 +1,13 @@
 import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { export3mfBlob } from '../geometry/exporter';
-import { applyHandPreset, compileMathExpr, computeHandPhysics, sampleHandOutline } from '../geometry/handsEngine';
+import {
+  applyHandPreset,
+  compileMathExpr,
+  computeHandPhysics,
+  sampleHandOutline,
+  solveBalancedTailLength,
+} from '../geometry/handsEngine';
 import { MeshBuffers } from '../geometry/manifoldEngine';
 import { defaultProjectConfig } from '../models/config';
 
@@ -87,6 +93,26 @@ describe('computeHandPhysics', () => {
     const pShort = computeHandPhysics('minute', shortTail, cfg.hands);
     const pLong = computeHandPhysics('minute', longTail, cfg.hands);
     expect(pLong.unbalanceGCm).toBeLessThan(pShort.unbalanceGCm);
+  });
+
+  it('auto-balances hand counterweight and cuts mass with skeleton_cutout', () => {
+    const cfg = defaultProjectConfig();
+    const unbalanced = { ...cfg.hands.minute, length_mm: 135, tail_length_mm: 0 };
+    const before = computeHandPhysics('minute', unbalanced, cfg.hands);
+    const sol = solveBalancedTailLength('minute', unbalanced, cfg.hands);
+    const balanced = {
+      ...unbalanced,
+      tail_length_mm: sol.tailLengthMm,
+      tip_preset: sol.enableTailDisc ? ('tail_disc' as const) : unbalanced.tip_preset,
+      tip_circle_enabled: sol.enableTailDisc || unbalanced.tip_circle_enabled,
+      tip_circle_diam_mm: sol.tailDiscDiamMm,
+    };
+    const after = computeHandPhysics('minute', balanced, cfg.hands);
+    expect(after.unbalanceGCm).toBeLessThan(before.unbalanceGCm * 0.45);
+
+    const solidMass = computeHandPhysics('hour', { ...cfg.hands.hour, skeleton_cutout: false }, cfg.hands).massG;
+    const skelMass = computeHandPhysics('hour', { ...cfg.hands.hour, skeleton_cutout: true }, cfg.hands).massG;
+    expect(skelMass).toBeLessThan(solidMass * 0.8);
   });
 
   it('flags overload on long heavy hand with standard torque', () => {

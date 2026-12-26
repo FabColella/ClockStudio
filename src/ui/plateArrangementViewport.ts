@@ -64,43 +64,55 @@ export class PlateArrangementViewport {
     this.renderer.render(this.scene, this.camera);
   }
 
-  update(store: AppStore): { plateCount: number; unplaced: string[] } {
+  update(store: AppStore): { plateCount: number; itemCount: number; unplaced: string[] } {
     this.rootGroup.clear();
     const geoSnap = store.lastGeometry;
     const actualSizes: Record<string, { w: number; h: number }> = {};
+    const actualMeshes: Record<string, MeshBuffers> = {};
+    const reg = (id: string, m?: MeshBuffers) => {
+      if (!m || m.positions.length === 0) return;
+      actualMeshes[id] = m;
+      actualSizes[id] = {
+        w: Math.max(1, m.boundsMax[0] - m.boundsMin[0]),
+        h: Math.max(1, m.boundsMax[1] - m.boundsMin[1]),
+      };
+    };
+
     if (geoSnap) {
-      geoSnap.quads.forEach((q, i) => {
-        actualSizes[`plate-${i + 1}`] = {
-          w: Math.max(1, q.boundsMax[0] - q.boundsMin[0]),
-          h: Math.max(1, q.boundsMax[1] - q.boundsMin[1]),
-        };
-      });
-      for (const [h, n] of Object.entries(geoSnap.numbers)) {
-        actualSizes[`num-${h}`] = {
-          w: Math.max(1, n.boundsMax[0] - n.boundsMin[0]),
-          h: Math.max(1, n.boundsMax[1] - n.boundsMin[1]),
-        };
+      geoSnap.quads.forEach((q, i) => reg(`plate-${i + 1}`, q));
+      geoSnap.plateAccents?.forEach((a, i) => reg(`accent-${i + 1}`, a));
+      geoSnap.bowtieKeys?.forEach((k, i) => reg(`bowtie-${i + 1}`, k));
+      reg('bezel-1', geoSnap.bezel);
+      reg('cap-1', geoSnap.centerCap);
+      reg('track-1', geoSnap.minuteTrack);
+      for (const [h, n] of Object.entries(geoSnap.numbers)) reg(`num-${h}`, n);
+      for (const [h, t] of Object.entries(geoSnap.ticks)) reg(`tick-${h}`, t);
+      if (geoSnap.decor) {
+        for (const dk of ['text1', 'text2', 'svg'] as const) {
+          reg(`decor-${dk}`, geoSnap.decor[dk]);
+        }
       }
-      for (const [h, t] of Object.entries(geoSnap.ticks)) {
-        actualSizes[`tick-${h}`] = {
-          w: Math.max(1, t.boundsMax[0] - t.boundsMin[0]),
-          h: Math.max(1, t.boundsMax[1] - t.boundsMin[1]),
-        };
-      }
-      for (const [k, hm] of Object.entries(geoSnap.hands ?? {})) {
-        if (!hm) continue;
-        actualSizes[`hand-${k}`] = {
-          w: Math.max(1, hm.boundsMax[0] - hm.boundsMin[0]),
-          h: Math.max(1, hm.boundsMax[1] - hm.boundsMin[1]),
-        };
-      }
+      for (const [k, hm] of Object.entries(geoSnap.hands ?? {})) reg(`hand-${k}`, hm);
     }
-    const arr = computePlateArrangement(store.config, 8, 10, actualSizes);
+
+    const cfg = store.config;
+    const arr = computePlateArrangement(
+      cfg,
+      cfg.printer.part_gap_mm,
+      10,
+      actualSizes,
+      actualMeshes
+    );
     const gapBetweenPlates = 35;
+    const faceDown = Boolean(cfg.printer.face_down_pei);
+    const isAmsInplace = cfg.printer.export_mode === 'ams_inplace';
 
     const cols = Math.max(1, Math.ceil(Math.sqrt(arr.plates.length)));
     let totalW = 0;
     let totalH = 0;
+    let itemCount = 0;
+
+    let amsEmbeddedRendered = false;
 
     arr.plates.forEach((pl, idx) => {
       const col = idx % cols;
@@ -110,12 +122,12 @@ export class PlateArrangementViewport {
       totalW = Math.max(totalW, originX + pl.bedX);
       totalH = Math.max(totalH, Math.abs(originY) + pl.bedY);
 
-      // Build plate slab
+      // Build plate slab (textured PEI golden-amber tint when face_down_pei is active!)
       const bedGeo = new THREE.BoxGeometry(pl.bedX, pl.bedY, 2);
       const bedMat = new THREE.MeshStandardMaterial({
-        color: 0xcbd5e1,
-        roughness: 0.8,
-        metalness: 0.1,
+        color: faceDown ? 0xd4b475 : 0xcbd5e1,
+        roughness: 0.78,
+        metalness: 0.14,
       });
       const bedMesh = new THREE.Mesh(bedGeo, bedMat);
       bedMesh.position.set(originX + pl.bedX * 0.5, originY - pl.bedY * 0.5, -1.2);
@@ -134,20 +146,8 @@ export class PlateArrangementViewport {
       if (!geoSnap) return;
 
       for (const it of pl.items) {
-        let buf: MeshBuffers | undefined;
-        if (it.kind === 'plate') {
-          const pIdx = Number(it.id.split('-')[1]) - 1;
-          buf = geoSnap.quads[pIdx];
-        } else if (it.kind === 'number') {
-          const h = Number(it.id.split('-')[1]);
-          buf = geoSnap.numbers[h];
-        } else if (it.kind === 'tick') {
-          const h = Number(it.id.split('-')[1]);
-          buf = geoSnap.ticks[h];
-        } else if (it.kind === 'hand') {
-          const k = it.id.split('-')[1] as 'hour' | 'minute' | 'second';
-          buf = geoSnap.hands?.[k];
-        }
+        itemCount++;
+        const buf = actualMeshes[it.id];
         if (!buf || buf.positions.length === 0) continue;
 
         const g = buffersToGeometry(buf);
@@ -155,24 +155,78 @@ export class PlateArrangementViewport {
         const bb = g.boundingBox!;
         const cx = 0.5 * (bb.min.x + bb.max.x);
         const cy = 0.5 * (bb.min.y + bb.max.y);
-        const minZ = bb.min.z;
-        g.translate(-cx, -cy, -minZ);
+        const canFlip = it.kind !== 'hand' && it.kind !== 'bowtie';
 
+        if (faceDown && canFlip) {
+          g.translate(-cx, -cy, -bb.max.z);
+          g.rotateX(Math.PI);
+        } else {
+          g.translate(-cx, -cy, -bb.min.z);
+        }
+
+        const rotDeg = it.rotationDeg ?? (it.rotated ? 90 : 0);
+        const group = new THREE.Group();
         const mat = new THREE.MeshStandardMaterial({
           color: new THREE.Color(it.colorHex),
           roughness: 0.42,
           metalness: 0.06,
         });
-        const mesh = new THREE.Mesh(g, mat);
-        if (it.rotated) {
-          mesh.rotation.z = Math.PI * 0.5;
+        group.add(new THREE.Mesh(g, mat));
+
+        // In AMS In-Place mode, render embedded numbers/ticks/accents attached to the plate quadrant!
+        if (isAmsInplace && it.kind === 'plate') {
+          const addAligned = (subBuf: MeshBuffers | undefined, colorHex: string, wx = 0, wy = 0, wz = 0) => {
+            if (!subBuf || subBuf.positions.length === 0) return;
+            const mcx = 0.5 * (subBuf.boundsMin[0] + subBuf.boundsMax[0]) + wx;
+            const mcy = 0.5 * (subBuf.boundsMin[1] + subBuf.boundsMax[1]) + wy;
+            if (
+              geoSnap.quads.length > 1 &&
+              (mcx < bb.min.x - 2 || mcx > bb.max.x + 2 || mcy < bb.min.y - 2 || mcy > bb.max.y + 2)
+            ) {
+              return;
+            }
+            const sg = buffersToGeometry(subBuf);
+            sg.translate(wx - cx, wy - cy, wz - (faceDown ? bb.max.z : bb.min.z));
+            if (faceDown) sg.rotateX(Math.PI);
+            group.add(
+              new THREE.Mesh(
+                sg,
+                new THREE.MeshStandardMaterial({
+                  color: new THREE.Color(colorHex),
+                  roughness: 0.38,
+                })
+              )
+            );
+          };
+
+          const pIdx = Number(it.id.split('-')[1]) - 1;
+          addAligned(geoSnap.plateAccents?.[pIdx], cfg.plate.secondary_color_hex);
+          for (const [hStr, nb] of Object.entries(geoSnap.numbers)) {
+            const h = Number(hStr);
+            const nc = cfg.numbers[h];
+            if (nc?.visible) addAligned(nb, nc.color_hex, nc.x, nc.y, nc.z_offset);
+          }
+          for (const [hStr, tb] of Object.entries(geoSnap.ticks)) {
+            const tc = cfg.ticks[Number(hStr)];
+            if (tc?.visible) addAligned(tb, tc.color_hex);
+          }
+          if (!amsEmbeddedRendered) {
+            if (cfg.minute_track?.visible) addAligned(geoSnap.minuteTrack, cfg.minute_track.color_hex);
+            if (cfg.plate.bezel?.visible) addAligned(geoSnap.bezel, cfg.plate.bezel.color_hex);
+            for (const dk of ['text1', 'text2', 'svg'] as const) {
+              if (cfg.decor?.[dk]?.visible) addAligned(geoSnap.decor?.[dk], cfg.decor[dk].color_hex);
+            }
+            amsEmbeddedRendered = true;
+          }
         }
-        mesh.position.set(
+
+        group.rotation.z = (rotDeg * Math.PI) / 180;
+        group.position.set(
           originX + it.x + it.w * 0.5,
           originY - (it.y + it.h * 0.5),
           0.1
         );
-        this.rootGroup.add(mesh);
+        this.rootGroup.add(group);
       }
     });
 
@@ -185,7 +239,7 @@ export class PlateArrangementViewport {
       this.controls.update();
     }
 
-    return { plateCount: arr.plates.length, unplaced: arr.unplaced };
+    return { plateCount: arr.plates.length, itemCount, unplaced: arr.unplaced };
   }
 
   private animate = (): void => {

@@ -1,5 +1,5 @@
-import { computeAssembly, MeshBuffers } from '../geometry/manifoldEngine';
-import { HandKind, ProjectConfig } from '../models/config';
+import { AssemblyOutput, computeAssembly, MeshBuffers } from '../geometry/manifoldEngine';
+import { ProjectConfig } from '../models/config';
 
 export interface WorkerRequest {
   generationId: number;
@@ -8,32 +8,41 @@ export interface WorkerRequest {
   skipBooleans?: boolean;
 }
 
-export interface WorkerResponse {
+export interface WorkerResponse extends AssemblyOutput {
   generationId: number;
-  quads: MeshBuffers[];
-  numbers: Record<number, MeshBuffers>;
-  ticks: Record<number, MeshBuffers>;
-  hands: Partial<Record<HandKind, MeshBuffers>>;
   error?: string;
 }
+
+const workerFontStore: Record<string, ArrayBuffer> = {};
 
 self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
   const { generationId, config, fontBuffers, skipBooleans } = ev.data;
   try {
-    const res = await computeAssembly(config, fontBuffers, Boolean(skipBooleans));
+    if (fontBuffers) {
+      for (const [k, v] of Object.entries(fontBuffers)) {
+        if (v && v.byteLength > 0) {
+          workerFontStore[k] = v;
+        }
+      }
+    }
+    const res = await computeAssembly(config, workerFontStore, Boolean(skipBooleans));
     const transfers: Transferable[] = [];
-    for (const q of res.quads) {
-      transfers.push(q.positions.buffer, q.indices.buffer);
+    const pushBuf = (b?: MeshBuffers) => {
+      if (b) transfers.push(b.positions.buffer, b.indices.buffer);
+    };
+    for (const q of res.quads) pushBuf(q);
+    res.plateAccents?.forEach(pushBuf);
+    res.bowtieKeys?.forEach(pushBuf);
+    pushBuf(res.bezel);
+    pushBuf(res.centerCap);
+    pushBuf(res.minuteTrack);
+    for (const n of Object.values(res.numbers)) pushBuf(n);
+    for (const t of Object.values(res.ticks)) pushBuf(t);
+    for (const h of Object.values(res.hands)) pushBuf(h);
+    if (res.decor) {
+      for (const d of Object.values(res.decor)) pushBuf(d);
     }
-    for (const n of Object.values(res.numbers)) {
-      transfers.push(n.positions.buffer, n.indices.buffer);
-    }
-    for (const t of Object.values(res.ticks)) {
-      transfers.push(t.positions.buffer, t.indices.buffer);
-    }
-    for (const h of Object.values(res.hands)) {
-      if (h) transfers.push(h.positions.buffer, h.indices.buffer);
-    }
+
     (self as unknown as Worker).postMessage(
       { generationId, ...res } satisfies WorkerResponse,
       transfers
